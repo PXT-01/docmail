@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MailBox — Outlook / Hotmail Token</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- TOP NAVIGATION BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <a href="/" class="brand" id="brand-home">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
+                <path d="M3 7.5 12 13.5 21 7.5"></path>
+              </svg>
+            </span>
+            <span class="brand-text">
+              <strong data-i18n="brandName">MailBox</strong>
+              <span data-i18n="brandSub">Outlook · Hotmail</span>
+            </span>
+          </a>
+
+          <!-- Active Email & Direct Link Pill -->
+          <div class="active-url-bar" id="active-url-bar" hidden>
+            <span class="status-indicator" id="conn-status-dot"></span>
+            <span class="active-email-text" id="active-email-text"></span>
+            <span class="proto-tag" id="proto-badge" hidden>IMAP</span>
+            <button class="inline-action" id="btn-copy-email" title="Copy email">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span data-i18n="btnCopyEmail">Copy email</span>
+            </button>
+            <button class="inline-action" id="btn-copy-link" title="Copy link">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <span data-i18n="btnCopyLink">Copy link</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Center Folder Tabs -->
+        <nav class="folder-segmented" id="folder-tabs" aria-label="Folders" hidden>
+          <button class="seg-btn active" data-folder="all" data-i18n="tabAll">Tất cả</button>
+          <button class="seg-btn" data-folder="inbox" data-i18n="tabInbox">Hộp thư đến</button>
+          <button class="seg-btn" data-folder="junk" data-i18n="tabJunk">Thư rác</button>
+          <button class="seg-btn" data-folder="sent" data-i18n="tabSent">Đã gửi</button>
+        </nav>
+
+        <!-- Right Controls: Language + Theme + Import -->
+        <div class="topbar-right">
+          <div class="lang-switcher" id="lang-switcher" role="group" aria-label="Language">
+            <button class="lang-btn active" data-lang="vi" title="Tiếng Việt">VI</button>
+            <button class="lang-btn" data-lang="en" title="English">EN</button>
+            <button class="lang-btn" data-lang="pt-BR" title="Português (Brasil)">PT-BR</button>
+          </div>
+
+          <button class="btn-outline btn-icon-text" id="btn-theme" title="Chuyển giao diện Trắng / Đen">
+            <span id="theme-icon" aria-hidden="true">◐</span>
+            <span id="theme-label">Đen</span>
+          </button>
+
+          <button class="btn-solid" id="btn-toggle-import">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span data-i18n="btnImportAccount">Import tài khoản</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- COLLAPSIBLE IMPORT DRAWER -->
+      <section class="import-drawer" id="import-panel">
+        <div class="import-drawer-inner">
+          <div class="import-head">
+            <div>
+              <h1 data-i18n="importTitle">Import dữ liệu tài khoản Outlook / Hotmail</h1>
+              <p data-i18n="importSubtitle">
+                Dán 1 hoặc nhiều dòng theo định dạng email|password|refresh_token|client_id. Tài khoản cũ vẫn được giữ nguyên để bạn chuyển đổi 1 chạm.
+              </p>
+            </div>
+            <div class="import-head-actions">
+              <label class="btn-outline file-upload-label">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span data-i18n="btnUploadFile">Tải file .txt</span>
+                <input type="file" id="import-file-input" accept=".txt,.csv" hidden />
+              </label>
+              <button class="btn-outline" id="btn-close-import-panel" data-i18n="btnClose" hidden>Đóng</button>
+            </div>
+          </div>
+
+          <div class="import-form-row">
+            <textarea
+              id="import-textarea"
+              rows="2"
+              spellcheck="false"
+              placeholder="Dán token vào đây (mỗi tài khoản 1 dòng)..."
+            ></textarea>
+            <button class="btn-solid btn-connect" id="btn-connect">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                <polyline points="10 17 15 12 10 7"></polyline>
+                <line x1="15" y1="12" x2="3" y2="12"></line>
+              </svg>
+              <span id="btn-connect-text" data-i18n="btnConnect">Kết nối & Mở hòm thư</span>
+            </button>
+          </div>
+
+          <div class="import-foot-hint" data-i18n="importHintKeepOld">
+            Lưu tự động trên máy · Tạo đường dẫn /:email · Giữ nguyên tài khoản cũ
+          </div>
+          <div class="import-feedback" id="import-feedback" hidden></div>
+        </div>
+      </section>
+
+      <!-- MAIN 3-COLUMN MONOCHROME WORKSPACE -->
+      <main class="workspace">
+        <!-- COLUMN 1: SAVED ACCOUNTS & LOCAL HISTORY RAIL -->
+        <aside class="accounts-rail">
+          <div class="rail-tabs" id="rail-tabs">
+            <button class="rail-tab active" data-rail="accounts">
+              <span data-i18n="historyTabAccounts">Tài khoản</span>
+              <span class="mini-count" id="accounts-count">0</span>
+            </button>
+            <button class="rail-tab" data-rail="history">
+              <span data-i18n="historyTabRecent">Lịch sử</span>
+              <span class="mini-count" id="history-count">0</span>
+            </button>
+          </div>
+
+          <!-- Saved Accounts View -->
+          <div class="rail-pane" id="rail-accounts-pane">
+            <div class="rail-search" id="accounts-search-wrap" hidden>
+              <input
+                type="search"
+                id="accounts-search-input"
+                placeholder="Tìm tài khoản đã lưu..."
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="accounts-list" id="accounts-list">
+              <!-- Populated dynamically -->
+            </div>
+
+            <div class="rail-footer">
+              <button class="rail-footer-btn" id="btn-copy-all-links" data-i18n="btnCopyAllLinks">
+                Copy tất cả link
+              </button>
+              <button class="rail-footer-btn" id="btn-export" data-i18n="btnExport">
+                Xuất .txt
+              </button>
+            </div>
+          </div>
+
+          <!-- Local Browser History View -->
+          <div class="rail-pane" id="rail-history-pane" hidden>
+            <div class="history-subhead">
+              <span data-i18n="historyTitle">Lịch sử truy cập gần đây</span>
+              <button class="text-link-btn" id="btn-clear-history" data-i18n="historyClearBtn">
+                Xóa lịch sử
+              </button>
+            </div>
+            <div class="history-list" id="history-list">
+              <!-- Populated from localStorage -->
+            </div>
+          </div>
+        </aside>
+
+        <!-- COLUMN 2: INBOX MESSAGE LIST -->
+        <section class="inbox-column">
+          <div class="inbox-actions">
+            <button class="btn-solid btn-refresh" id="btn-refresh">
+              <svg class="icon-spin-target" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                <polyline points="21 3 21 9 15 9"></polyline>
+              </svg>
+              <span data-i18n="btnRefresh">Làm mới</span>
+            </button>
+            <button class="btn-outline btn-danger-outline" id="btn-clear-all">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+              </svg>
+              <span data-i18n="btnClearAll">Xóa hết</span>
+            </button>
+          </div>
+
+          <div class="inbox-header">
+            <span class="inbox-label" id="inbox-label">HỘP THƯ ĐẾN</span>
+            <span class="inbox-badge" id="inbox-count">0</span>
+          </div>
+
+          <div class="inbox-filter-wrap" id="inbox-search-wrap" hidden>
+            <input
+              type="search"
+              id="inbox-filter-input"
+              placeholder="Lọc tiêu đề, người gửi, mã OTP..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="email-list" id="email-list">
+            <!-- Populated dynamically -->
+          </div>
+
+          <footer class="inbox-footer">
+            <div class="last-updated">
+              <span class="sync-ring" id="sync-ring"></span>
+              <span id="last-updated-text">Cập nhật: --:--:--</span>
+            </div>
+            <button class="auto-pill on" id="btn-auto-toggle">5s: Bật</button>
+          </footer>
+        </section>
+
+        <!-- COLUMN 3: READING PANE -->
+        <section class="reader-column">
+          <div class="reader-empty" id="reader-empty">
+            <!-- Populated dynamically with localized copy -->
+          </div>
+
+          <article class="reader-sheet" id="reader-article" hidden>
+            <div class="reader-header">
+              <div class="reader-title-row">
+                <h2 id="reader-subject"></h2>
+                <div class="reader-mode-switch">
+                  <button class="seg-btn active" id="btn-view-html" data-i18n="btnViewHtml">HTML</button>
+                  <button class="seg-btn" id="btn-view-text" data-i18n="btnViewText">Văn bản</button>
+                </div>
+              </div>
+
+              <div class="reader-meta-grid">
+                <div class="meta-row">
+                  <span class="meta-key" data-i18n="readerFrom">Từ</span>
+                  <span class="meta-val" id="reader-from"></span>
+                </div>
+                <div class="meta-row">
+                  <span class="meta-key" data-i18n="readerTo">Đến</span>
+                  <span class="meta-val" id="reader-to"></span>
+                </div>
+                <div class="meta-row">
+                  <span class="meta-key" data-i18n="readerDate">Thời gian</span>
+                  <span class="meta-val" id="reader-date"></span>
+                </div>
+              </div>
+
+              <div class="otp-banner" id="otp-bar" hidden>
+                <span class="otp-banner-label" data-i18n="readerOtpLabel">Mã OTP phát hiện:</span>
+                <div class="otp-chips" id="otp-chips"></div>
+              </div>
+
+              <div class="attachments-bar" id="attachments-row" hidden>
+                <span class="meta-key" data-i18n="readerAttachments">Đính kèm</span>
+                <div class="attachment-chips" id="attachment-chips"></div>
+              </div>
+            </div>
+
+            <div class="reader-body">
+              <iframe
+                id="reader-iframe"
+                sandbox="allow-popups allow-popups-to-escape-sandbox"
+                referrerpolicy="no-referrer"
+                title="Email content"
+              ></iframe>
+              <pre id="reader-text" class="reader-text" hidden></pre>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+
+    <div class="toast-container" id="toast-container"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+services:
+  outlook-webmail:
+    build: .
+    container_name: outlook-token-mail-reader
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3000
+      - DEFAULT_PROTOCOL=auto
+      - STORAGE_SECRET=${STORAGE_SECRET:-}
+    volumes:
+      - ./data:/app/data

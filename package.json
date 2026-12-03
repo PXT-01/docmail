@@ -1,0 +1,32 @@
+{
+  "name": "outlook-token-mail-reader",
+  "version": "1.0.0",
+  "description": "Webmail client for reading Hotmail & Outlook mailboxes using OAuth2 refresh tokens (Graph API + IMAP XOAUTH2)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "imapflow": "^1.0.171",
+    "mailparser": "^3.7.2"
+  },
+  "keywords": [
+    "outlook",
+    "hotmail",
+    "webmail",
+    "oauth2",
+    "imap",
+    "xoauth2",
+    "microsoft-graph",
+    "refresh-token"
+  ],
+  "license": "MIT"
+}
