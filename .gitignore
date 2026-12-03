@@ -7,6 +7,8 @@ node_modules/
 
 # Local mailbox & token database (NEVER commit real tokens!)
 data/
+.storage.key
+*.key
 *.db
 *.sqlite
 

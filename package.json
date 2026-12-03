@@ -1,12 +1,15 @@
 {
   "name": "outlook-token-mail-reader",
-  "version": "1.0.0",
-  "description": "Webmail client for reading Hotmail & Outlook mailboxes using OAuth2 refresh tokens (Graph API + IMAP XOAUTH2)",
+  "version": "1.1.0",
+  "description": "Webmail client & Telegram Bot for reading Hotmail & Outlook mailboxes via Microsoft OAuth2 (Graph API + IMAP XOAUTH2)",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
+    "start:web": "APP_MODE=web node src/server.js",
+    "start:bot": "APP_MODE=bot node src/server.js",
     "dev": "node --watch src/server.js",
+    "dev:bot": "APP_MODE=bot TELEGRAM_MODE=polling node --watch src/server.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {
@@ -22,11 +25,12 @@
     "outlook",
     "hotmail",
     "webmail",
+    "telegram-bot",
     "oauth2",
     "imap",
     "xoauth2",
     "microsoft-graph",
-    "refresh-token"
+    "render"
   ],
   "license": "MIT"
 }

@@ -273,14 +273,28 @@ export async function listImapMessages(
         return tb - ta;
       });
 
+      if (all) {
+        return {
+          protocol: 'imap',
+          folder: 'all',
+          page: 1,
+          limit: merged.length,
+          total,
+          hasMore: false,
+          messages: merged.slice(0, MAX_FULL_MESSAGES),
+        };
+      }
+
+      const startIdx = (safePage - 1) * safeLimit;
+      const sliced = merged.slice(startIdx, startIdx + safeLimit);
       return {
         protocol: 'imap',
         folder: 'all',
-        page: 1,
-        limit: merged.length,
-        total,
-        hasMore: false,
-        messages: merged.slice(0, MAX_FULL_MESSAGES),
+        page: safePage,
+        limit: safeLimit,
+        total: merged.length,
+        hasMore: startIdx + safeLimit < merged.length,
+        messages: sliced,
       };
     }
 

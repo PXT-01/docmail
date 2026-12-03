@@ -29,6 +29,7 @@ const state = {
   countdownTimer: null,
   isFetching: false,
   lastUpdatedTime: null,
+  editingPermMailboxId: null,
   history: loadLocal(STORAGE_KEYS.HISTORY, []),
   visits: loadLocal(STORAGE_KEYS.VISITS, {}),
   readKeys: loadLocal(STORAGE_KEYS.READ_KEYS, {}),
@@ -53,6 +54,7 @@ const els = {
   btnCloseImportPanel: $('btn-close-import-panel'),
   importFileInput: $('import-file-input'),
   importTextarea: $('import-textarea'),
+  importTgIds: $('import-tg-ids'),
   btnConnect: $('btn-connect'),
   btnConnectText: $('btn-connect-text'),
   importFeedback: $('import-feedback'),
@@ -92,6 +94,15 @@ const els = {
   attachmentChips: $('attachment-chips'),
   readerIframe: $('reader-iframe'),
   readerText: $('reader-text'),
+  permModal: $('perm-modal'),
+  permModalEmail: $('perm-modal-email'),
+  permModalInput: $('perm-modal-input'),
+  btnClosePermModal: $('btn-close-perm-modal'),
+  btnCancelPermModal: $('btn-cancel-perm-modal'),
+  btnSavePermModal: $('btn-save-perm-modal'),
+  adminLoginModal: $('admin-login-modal'),
+  adminLoginForm: $('admin-login-form'),
+  adminPasswordInput: $('admin-password-input'),
   toastContainer: $('toast-container'),
 };
 
@@ -151,12 +162,23 @@ async function copyText(text, label) {
 
 async function api(url, options = {}) {
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(options.headers || {}),
+    },
     ...options,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.code === 'admin_login_required' && els.adminLoginModal) {
+      els.adminLoginModal.hidden = false;
+      els.adminPasswordInput?.focus();
+    }
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.code = data.code;
+    throw err;
   }
   return data;
 }
@@ -332,6 +354,9 @@ function applyI18n() {
   });
 
   els.importTextarea.placeholder = t('importPlaceholder');
+  if (els.importTgIds) els.importTgIds.placeholder = t('importTgIdsPlaceholder');
+  if (els.permModalInput) els.permModalInput.placeholder = t('permModalPlaceholder');
+  if (els.adminPasswordInput) els.adminPasswordInput.placeholder = t('adminLoginPlaceholder');
   els.accountsSearchInput.placeholder = t('accountsSearchPlaceholder');
   els.inboxFilterInput.placeholder = t('filterPlaceholder');
   els.btnAutoToggle.title = t('autoToggleTitle');
@@ -422,6 +447,9 @@ function renderAccountsList() {
         ? t('accountLastVisited', { time: formatDateShort(visitedIso) })
         : statusLabel;
 
+      const tgCount = Array.isArray(mb.grantedTelegramIds) ? mb.grantedTelegramIds.length : 0;
+      const tgTitle = tgCount > 0 ? `Telegram ID: ${mb.grantedTelegramIds.join(', ')}` : t('tooltipGrantTelegram');
+
       return `
         <div class="account-card ${isActive ? 'active' : ''}" data-account-id="${escapeHtml(mb.id)}">
           <div class="account-monogram">${escapeHtml(initial)}</div>
@@ -431,9 +459,18 @@ function renderAccountsList() {
               <span class="dot-mono ${escapeHtml(mb.status)}"></span>
               <span>${escapeHtml(visitedText)}</span>
               ${mb.protocol ? `<span>· ${escapeHtml(mb.protocol.toUpperCase())}</span>` : ''}
+              ${tgCount > 0 ? `<span class="tg-grant-pill" title="${escapeHtml(tgTitle)}">TG:${tgCount}</span>` : ''}
             </div>
           </div>
           <div class="account-actions">
+            <button class="micro-btn" data-acc-action="grant-tg" data-account-id="${escapeHtml(mb.id)}" title="${escapeHtml(tgTitle)}">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <line x1="19" y1="8" x2="19" y2="14"></line>
+                <line x1="22" y1="11" x2="16" y2="11"></line>
+              </svg>
+            </button>
             <button class="micro-btn" data-acc-action="copy-link" data-account-id="${escapeHtml(mb.id)}" title="${escapeHtml(t('tooltipCopyDirectLink'))}">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
@@ -762,9 +799,14 @@ async function connectFromImport() {
   els.syncRing.classList.add('spinning');
 
   try {
+    const grantedTelegramIds = els.importTgIds ? els.importTgIds.value.trim() : '';
     const res = await api('/api/mailboxes/connect', {
       method: 'POST',
-      body: JSON.stringify({ rawText, folder: state.selectedFolder }),
+      body: JSON.stringify({
+        rawText,
+        folder: state.selectedFolder,
+        grantedTelegramIds,
+      }),
     });
 
     // Server returns ALL saved mailboxes (previous accounts preserved + new ones added)
@@ -780,6 +822,7 @@ async function connectFromImport() {
     state.filterQuery = '';
     els.inboxFilterInput.value = '';
     els.importTextarea.value = '';
+    if (els.importTgIds) els.importTgIds.value = '';
     state.countdown = AUTO_REFRESH_SECONDS;
     state.lastUpdatedTime = new Date();
 
@@ -1118,7 +1161,9 @@ els.accountsList.addEventListener('click', (e) => {
     const { accAction, accountId } = actionBtn.dataset;
     const mb = state.mailboxes.find((m) => m.id === accountId);
     if (!mb) return;
-    if (accAction === 'copy-link') {
+    if (accAction === 'grant-tg') {
+      openPermModal(mb);
+    } else if (accAction === 'copy-link') {
       copyText(getMailboxDirectUrl(mb), t('toastCopiedLink'));
     } else if (accAction === 'delete') {
       deleteSingleAccount(accountId);
@@ -1245,6 +1290,68 @@ els.otpChips.addEventListener('click', (e) => {
   const chip = e.target.closest('[data-otp]');
   if (!chip) return;
   copyText(chip.dataset.otp, t('toastCopiedOtp'));
+});
+
+function openPermModal(mb) {
+  state.editingPermMailboxId = mb.id;
+  els.permModalEmail.textContent = mb.displayEmail || mb.email;
+  els.permModalInput.value = (mb.grantedTelegramIds || []).join(', ');
+  els.permModal.hidden = false;
+  els.permModalInput.focus();
+}
+
+function closePermModal() {
+  state.editingPermMailboxId = null;
+  els.permModal.hidden = true;
+}
+
+async function savePermModal() {
+  const id = state.editingPermMailboxId;
+  if (!id) return;
+  const mb = state.mailboxes.find((m) => m.id === id);
+  els.btnSavePermModal.disabled = true;
+
+  try {
+    const res = await api(`/api/mailboxes/${encodeURIComponent(id)}/permissions`, {
+      method: 'PATCH',
+      body: JSON.stringify({ telegramUserIds: els.permModalInput.value }),
+    });
+    const idx = state.mailboxes.findIndex((m) => m.id === id);
+    if (idx >= 0 && res.mailbox) {
+      state.mailboxes[idx] = res.mailbox;
+    }
+    closePermModal();
+    renderAccountsList();
+    showToast(t('permSavedToast', { email: mb?.displayEmail || mb?.email || '' }), 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    els.btnSavePermModal.disabled = false;
+  }
+}
+
+els.btnClosePermModal?.addEventListener('click', closePermModal);
+els.btnCancelPermModal?.addEventListener('click', closePermModal);
+els.btnSavePermModal?.addEventListener('click', savePermModal);
+els.permModal?.addEventListener('click', (e) => {
+  if (e.target === els.permModal) closePermModal();
+});
+
+els.adminLoginForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const password = els.adminPasswordInput.value.trim();
+  if (!password) return;
+  try {
+    await api('/api/auth/admin-login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+    els.adminPasswordInput.value = '';
+    els.adminLoginModal.hidden = true;
+    await boot();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 });
 
 window.addEventListener('popstate', () => {

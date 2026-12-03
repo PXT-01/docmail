@@ -118,6 +118,15 @@
             </button>
           </div>
 
+          <div class="import-tg-row">
+            <input
+              type="text"
+              id="import-tg-ids"
+              autocomplete="off"
+              placeholder="Gán sẵn Telegram User ID khách hàng (tùy chọn, VD: 123456789, 987654321)"
+            />
+          </div>
+
           <div class="import-foot-hint" data-i18n="importHintKeepOld">
             Lưu tự động trên máy · Tạo đường dẫn /:email · Giữ nguyên tài khoản cũ
           </div>
@@ -282,6 +291,41 @@
           </article>
         </section>
       </main>
+    </div>
+
+    <!-- Modal: Phân quyền Telegram User ID cho từng tài khoản -->
+    <div class="mono-modal-backdrop" id="perm-modal" hidden>
+      <div class="mono-modal" role="dialog" aria-modal="true">
+        <div class="mono-modal-head">
+          <h3 data-i18n="permModalTitle">Phân quyền Telegram Bot</h3>
+          <button class="micro-btn" id="btn-close-perm-modal" aria-label="Close">✕</button>
+        </div>
+        <p class="mono-modal-desc" id="perm-modal-email"></p>
+        <p class="mono-modal-sub" data-i18n="permModalDesc">
+          Nhập các Telegram User ID được phép gửi email này vào Bot để đọc thư:
+        </p>
+        <textarea id="perm-modal-input" rows="3" spellcheck="false" placeholder="556677889, 112233445"></textarea>
+        <div class="mono-modal-foot">
+          <button class="btn-outline" id="btn-cancel-perm-modal" data-i18n="btnClose">Đóng</button>
+          <button class="btn-solid" id="btn-save-perm-modal" data-i18n="permModalSave">Lưu phân quyền</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Đăng nhập Admin khi chạy trên Hosting có bật ADMIN_PASSWORD -->
+    <div class="mono-modal-backdrop" id="admin-login-modal" hidden>
+      <form class="mono-modal" id="admin-login-form">
+        <div class="mono-modal-head">
+          <h3 data-i18n="adminLoginTitle">Đăng nhập Quản trị (Admin)</h3>
+        </div>
+        <p class="mono-modal-sub" data-i18n="adminLoginDesc">
+          Nhập mật khẩu Admin (ADMIN_PASSWORD) để quản lý danh sách hòm thư và phân quyền Telegram.
+        </p>
+        <input type="password" id="admin-password-input" autocomplete="current-password" placeholder="Admin password..." required />
+        <div class="mono-modal-foot">
+          <button type="submit" class="btn-solid" data-i18n="adminLoginBtn">Mở khóa</button>
+        </div>
+      </form>
     </div>
 
     <div class="toast-container" id="toast-container"></div>

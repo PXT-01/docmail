@@ -1,78 +1,30 @@
-# Outlook / Hotmail Token Webmail Reader
+# Outlook / Hotmail Mail Reader — Website & Telegram Bot
 
-Ứng dụng webmail tự host giúp **import chuỗi OAuth2 Refresh Token** của tài khoản Hotmail / Outlook / Live và tự động tạo thành giao diện hòm thư 3 cột để đọc email, duyệt thư mục, tìm kiếm thư, tải tệp đính kèm và trích xuất mã OTP xác minh.
-
-## Tính năng chính
-
-- **Import linh hoạt (Bulk & File `.txt`/`.csv`)**: Tự động nhận diện các định dạng phổ biến:
-  - `email|password|refresh_token|client_id`
-  - `email|password|refresh_token|client_id|recovery_email`
-  - `email|refresh_token|client_id`
-  - `email|password|refresh_token` (tự động dùng `client_id` mặc định của Thunderbird `9e5f94bc-e8a4-4e73-b8be-63364c29d753`)
-- **Đa giao thức OAuth2 tự động (Auto Fallback)**:
-  - Tự động đổi `refresh_token` lấy `access_token` qua Microsoft OAuth2 (`/consumers/oauth2/v2.0/token`, `/common/oauth2/v2.0/token`, `login.live.com`).
-  - Tự động phát hiện scope được cấp và chọn **IMAP XOAUTH2** (`outlook.office365.com:993`) hoặc **Microsoft Graph API** (`graph.microsoft.com/v1.0/me`), có cơ chế fallback qua lại và tự lưu `refresh_token` mới nếu Microsoft xoay vòng token.
-- **Đa ngôn ngữ (Tiếng Việt / English / Português Brasil)**:
-  - Chuyển đổi ngôn ngữ tức thì ngay trên thanh công cụ (`VI` · `EN` · `PT-BR`), tự động lưu ngôn ngữ đã chọn và định dạng ngày/giờ theo đúng locale.
-- **Lưu lịch sử trên máy người dùng & Giữ nguyên tài khoản cũ**:
-  - Mọi tài khoản đã import đều được lưu bền vững vào `data/mailboxes.json` trên máy — khi import tài khoản mới, **tài khoản cũ vẫn giữ nguyên** để bạn bấm chuyển đổi 1 chạm ở cột trái.
-  - Trình duyệt cũng tự lưu **Lịch sử truy cập & đọc thư** trong `localStorage` (tab **Lịch sử**, tài khoản mở gần nhất, trạng thái đã đọc, ngôn ngữ & giao diện).
-- **Đường dẫn riêng theo tên email (`http://127.0.0.1:3000/<email>`)**:
-  - Sau khi import, tự động tạo đường dẫn trực tiếp theo đúng tên email, ví dụ: `http://127.0.0.1:3000/JacquesLucetta369@outlook.com`.
-  - Lần sau truy cập thẳng đường dẫn đó là vào luôn hòm thư (không phân biệt chữ hoa/thường), kèm nút **Copy link** và **Copy tất cả link** 1 chạm.
-- **Giao diện Trắng – Đen tối giản (Swiss Monochrome, 3 cột cân đối)**:
-  - Nền trắng sạch, chữ đen tương phản cao, đường viền 1px sắc nét (có nút đảo ngược sang chế độ **Đen – Trắng** ngay trên thanh trên cùng).
-  - **Cột 1 (Tài khoản & Lịch sử)**: Chuyển tài khoản 1 chạm, xem lịch sử đọc thư cục bộ, copy link nhanh, xóa từng tài khoản riêng lẻ.
-  - **Cột 2 (Hộp thư đến)**: Nút **Làm mới** / **Xóa hết**, bộ đếm tổng thư, lọc nhanh, tự động làm mới mỗi 5 giây.
-  - **Cột 3 (Khung đọc thư)**: Hiển thị HTML an toàn trong `<iframe>` sandbox, chuyển chế độ Văn bản thuần, tải tệp đính kèm, và thanh **Copy mã OTP 1 chạm** ([otpExtractor.js](src/services/otpExtractor.js)).
-- **Bảo mật dữ liệu cục bộ**:
-  - Lưu trữ tại `./data/mailboxes.json` (đã nằm trong `.gitignore`), hỗ trợ mã hóa AES-256-GCM khi thiết lập biến môi trường `STORAGE_SECRET`.
+Hệ thống đọc email **Hotmail / Outlook / Live** tốc độ cao xây dựng trên **Node.js + Express**, kết hợp đồng thời **Website quản trị/đọc mail (3 cột Trắng – Đen)** và **Telegram Bot tra cứu hòm thư nhanh theo địa chỉ email** trên cùng một kho dữ liệu mã hóa thống nhất, triển khai miễn phí trên **Render** mà không cần VPS.
 
 ---
 
-## Yêu cầu hệ thống
+## Luồng hoạt động chính
 
-- **Node.js >= 18** (khuyến nghị Node.js 20 LTS)
-- Hoặc **Docker / Docker Compose**
+### 1. Tra cứu email đã import trên Telegram Bot
+- **Admin** import sẵn danh sách tài khoản trên Website (giữ nguyên toàn bộ dữ liệu đã import trước đó, không cần import lại) và gán quyền đọc cho **Telegram User ID** của từng khách hàng (ngay lúc import hoặc bấm biểu tượng phân quyền `TG` trên từng tài khoản).
+- **Khách hàng** mở Telegram Bot, chỉ cần **gửi trực tiếp địa chỉ email** (ví dụ: `coulsonamylee2331@outlook.com`) vào khung chat — **không cần đăng nhập Microsoft lại**.
+- Nếu tài khoản khả dụng và được cấp quyền: Bot hiển thị ngay các nút **`📥 Inbox`**, **`🛡️ Junk Mail`**, **`🔄 Làm mới`** và **`⬅️ Quay lại`** để xem danh sách thư, phân trang và đọc nội dung chi tiết (kèm mã OTP tự động trích xuất).
+- Nếu không tìm thấy hoặc chưa được cấp quyền: Bot thông báo **Không có dữ liệu** (kèm hiển thị sẵn `Telegram ID` của khách hàng để gửi cho Admin nếu cần cấp quyền).
 
----
+### 2. Khách hàng tự Import dữ liệu riêng
+- Trong menu Telegram Bot có nút **`📥 Import dữ liệu`**.
+- Mở giao diện nhập liệu bảo mật (`/tg-import?token=...`) ký số `HMAC-SHA256` riêng cho từng `Telegram User ID`, hỗ trợ dán nhiều dòng hoặc tải file `.txt`/`.csv` đúng định dạng hiện có (`email|password|refresh_token|client_id|recovery_email`).
+- Dữ liệu khách hàng tự import **chỉ thuộc phạm vi sử dụng của riêng khách hàng đó** (`tg:<telegramUserId>`).
+- Thông báo chi tiết số lượng **Thành công (mới)**, **Trùng lặp**, và **Thất bại** ngay trên trang nhập liệu và trong tin nhắn Telegram. Sau khi import xong, khách hàng chỉ cần gửi địa chỉ email vào bot để đọc thư ngay.
 
-## Cài đặt & Chạy local
+### 3. Đồng bộ dữ liệu thống nhất & Chống mất dữ liệu khi Redeploy
+- Website và Telegram Bot dùng chung **duy nhất một bộ lưu trữ** ([src/services/storage.js](src/services/storage.js)) mã hóa **AES-256-GCM**.
+- Tự động nhận diện và giữ nguyên toàn bộ dữ liệu đã import từ các phiên bản trước trong `data/mailboxes.json`.
+- Tích hợp sẵn đồng bộ **Upstash Redis REST miễn phí** (`UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` qua HTTPS `fetch` thuần, không cần cài thêm thư viện) giúp dữ liệu và phân quyền **không bao giờ bị mất khi restart hoặc redeploy trên Render Free**.
 
-```bash
-# 1. Cài đặt dependencies
-npm install
-
-# 2. (Tùy chọn) Tạo file cấu hình .env
-cp .env.example .env
-
-# 3. Chạy server
-npm start
-```
-
-Mở trình duyệt tại: **http://127.0.0.1:3000**
-
-Chạy ở chế độ phát triển (tự reload khi sửa code):
-
-```bash
-npm run dev
-```
-
-Chạy unit test:
-
-```bash
-npm test
-```
-
----
-
-## Chạy bằng Docker
-
-```bash
-docker compose up -d --build
-```
-
-Sau đó truy cập **http://localhost:3000**. Dữ liệu hòm thư được lưu bền vững trong thư mục `./data`.
+### 4. Đa ngôn ngữ
+- Cả Website và Telegram Bot đều hỗ trợ đầy đủ **Tiếng Việt (`vi`)**, **Tiếng Anh (`en`)**, và **Tiếng Bồ Đào Nha Brazil (`pt-BR`)**.
 
 ---
 
@@ -80,55 +32,107 @@ Sau đó truy cập **http://localhost:3000**. Dữ liệu hòm thư được l�
 
 ```text
 outlook-token-mail-reader/
-├── public/
-│   ├── index.html          # Giao diện Webmail 3 cột & Modal Import
-│   ├── styles.css          # Giao diện Dark / Light mode responsive
-│   └── app.js              # Logic frontend SPA (ES Modules)
+├── public/                     # Giao diện Website (3 cột Trắng-Đen + Phân quyền Telegram ID)
 ├── src/
-│   ├── config.js           # Biến môi trường & cấu hình mặc định
-│   ├── server.js           # Express server & static hosting
+│   ├── config.js               # Cấu hình hệ thống & chế độ chạy (both | web | bot)
+│   ├── server.js               # Express server dùng chung cho Website & Telegram Bot
+│   ├── middleware/
+│   │   ├── auth.js             # Bảo vệ Admin Website (ADMIN_PASSWORD + Cookie ký số + CSRF)
+│   │   └── rateLimit.js        # Giới hạn tần suất yêu cầu theo IP & Telegram User ID
 │   ├── routes/
-│   │   └── api.js          # REST API quản lý hòm thư & đọc email
-│   └── services/
-│       ├── tokenParser.js  # Phân tích cú pháp chuỗi token nhiều định dạng
-│       ├── storage.js      # Lưu JSON cục bộ + mã hóa AES-256-GCM tùy chọn
-│       ├── oauth.js        # Đổi refresh_token -> access_token + cache & rotation
-│       ├── imapClient.js   # Đọc email qua IMAP XOAUTH2 (imapflow + mailparser)
-│       ├── graphClient.js  # Đọc email qua Microsoft Graph API
-│       ├── mailService.js  # Tự động chọn & fallback giữa IMAP và Graph
-│       └── otpExtractor.js # Trích xuất mã OTP từ tiêu đề & nội dung thư
-├── test/
-│   └── tokenParser.test.js # Unit tests cho parser & OTP extractor
-├── .env.example
+│   │   ├── api.js              # REST API đọc mail, import & gán quyền Telegram User ID
+│   │   └── tgImport.js         # Giao diện nhập liệu bảo mật cho khách hàng Telegram (/tg-import)
+│   ├── services/
+│   │   ├── cryptoBox.js        # Mã hóa AES-256-GCM & chữ ký HMAC-SHA256
+│   │   ├── storage.js          # Kho dữ liệu thống nhất (File mã hóa + Upstash Redis REST)
+│   │   ├── tokenParser.js      # Phân tích định dạng email|pass|refresh_token|client_id
+│   │   ├── oauth.js            # Đổi & xoay vòng access_token / refresh_token
+│   │   ├── graphClient.js      # Đọc email qua Microsoft Graph API (HTTPS 443)
+│   │   ├── imapClient.js       # Đọc email qua IMAP XOAUTH2 (IMAPS 993)
+│   │   ├── mailService.js      # Điều phối đọc mail tự động Graph <-> IMAP
+│   │   └── otpExtractor.js     # Trích xuất mã xác minh OTP
+│   ├── telegram/
+│   │   ├── bot.js              # Tra cứu email trực tiếp, đọc Inbox/Junk & Inline Keyboard
+│   │   ├── i18n.js             # Đa ngôn ngữ Bot (VI / EN / PT-BR)
+│   │   ├── importSession.js    # Tạo & xác thực phiên nhập liệu bảo mật của khách hàng
+│   │   ├── refStore.js         # Lưu tham chiếu ngắn bảo mật theo từng Telegram User ID
+│   │   ├── telegramApi.js      # Client gọi Telegram Bot HTTP API
+│   │   └── webhookRoute.js     # Xác thực & tiếp nhận Telegram Webhook
+│   └── utils/
+│       └── logger.js           # Ghi log an toàn (tự che token nhạy cảm)
+├── test/                       # Bộ test tự động kiểm tra mã hóa, phân quyền & luồng Bot
 ├── Dockerfile
-└── docker-compose.yml
+├── docker-compose.yml
+└── render.yaml                 # Blueprint triển khai nhanh lên Render Free
 ```
 
 ---
 
-## REST API
+## Hướng dẫn cấu hình & Chạy dự án
 
-| Method | Endpoint | Mô tả |
-| ------ | -------- | ----- |
-| `GET` | `/api/mailboxes` | Lấy danh sách hòm thư đã import |
-| `GET` | `/api/mailboxes/by-email/:email` | Tra cứu hòm thư đã lưu theo địa chỉ email (cho route `/:email`) |
-| `POST` | `/api/mailboxes/preview` | Kiểm tra trước chuỗi token trước khi lưu |
-| `POST` | `/api/mailboxes/connect` | Import + xác thực OAuth2 + trả về full hòm thư ngay lập tức |
-| `POST` | `/api/mailboxes/import` | Import 1 hoặc nhiều tài khoản (`{ "rawText": "..." }`) |
-| `POST` | `/api/mailboxes/check-all` | Kiểm tra trạng thái Live/Error hàng loạt |
-| `GET` | `/api/mailboxes/export` | Xuất danh sách tài khoản ra file `.txt` |
-| `DELETE` | `/api/mailboxes` | Xóa hết toàn bộ tài khoản đã import |
-| `DELETE` | `/api/mailboxes/:id` | Xóa 1 hòm thư |
-| `POST` | `/api/mailboxes/:id/check` | Kiểm tra kết nối 1 hòm thư |
-| `GET` | `/api/mailboxes/:id/folders` | Lấy danh sách thư mục (`Inbox`, `Junk`...) |
-| `GET` | `/api/mailboxes/:id/messages` | Danh sách email (`?folder=all&all=true` để tải full hòm thư) |
-| `GET` | `/api/mailboxes/:id/messages/:messageId` | Đọc chi tiết email (HTML, text, OTP, attachments) |
-| `GET` | `/api/mailboxes/:id/messages/:messageId/attachments/:attachmentId` | Tải tệp đính kèm |
+### Bước 1: Tạo Telegram Bot với `@BotFather`
+1. Mở Telegram, nhắn tin cho **[@BotFather](https://t.me/BotFather)** → gửi `/newbot`.
+2. Đặt tên hiển thị và username cho bot (kết thúc bằng `bot`).
+3. Copy mã **HTTP API Token** điền vào `TELEGRAM_BOT_TOKEN` và username (bỏ `@`) vào `TELEGRAM_BOT_USERNAME`.
+
+### Bước 2: Tạo kho lưu trữ miễn phí không mất dữ liệu khi Redeploy (Khuyến nghị cho Render Free)
+1. Đăng ký miễn phí tại [Upstash Console](https://console.upstash.com/) (không cần thẻ tín dụng) → nhấn **Create Database** (Redis).
+2. Kéo xuống mục **REST API**, copy 2 giá trị:
+   - `UPSTASH_REDIS_REST_URL`
+   - `UPSTASH_REDIS_REST_TOKEN`
+
+### Bước 3: Biến môi trường (`.env`)
+
+```bash
+cp .env.example .env
+```
+
+| Biến môi trường | Mô tả |
+| --------------- | ----- |
+| `APP_MODE` | `both` (mặc định: chạy cả Website + Bot), `web`, hoặc `bot` |
+| `PUBLIC_URL` | Địa chỉ HTTPS của ứng dụng (trên Render tự nhận diện `RENDER_EXTERNAL_URL`) |
+| `STORAGE_SECRET` | Khóa bí mật `>= 32` ký tự để mã hóa `AES-256-GCM` & ký token |
+| `ADMIN_PASSWORD` | Mật khẩu mở khóa trang Admin Website khi chạy công khai trên Internet |
+| `ADMIN_TELEGRAM_IDS` | *(Tùy chọn)* Danh sách Telegram ID của Admin (ngăn cách dấu phẩy) được đọc mọi hòm thư Admin |
+| `TELEGRAM_BOT_TOKEN` | Token lấy từ `@BotFather` |
+| `TELEGRAM_BOT_USERNAME` | Username của bot (không có `@`) |
+| `TELEGRAM_WEBHOOK_SECRET` | Chuỗi bí mật để xác thực header `X-Telegram-Bot-Api-Secret-Token` |
+| `TELEGRAM_MODE` | `webhook` (cho Render/HTTPS) hoặc `polling` (khi chạy thử trên máy cá nhân) |
+| `UPSTASH_REDIS_REST_URL` | URL Upstash Redis REST giúp giữ nguyên dữ liệu khi restart/redeploy |
+| `UPSTASH_REDIS_REST_TOKEN` | Token Upstash Redis REST tương ứng |
+
+### Bước 4: Chạy Local & Kiểm thử
+
+```bash
+# Cài đặt thư viện
+npm install
+
+# Chạy Website + Bot
+npm start
+
+# Chạy thử Bot ở máy cá nhân bằng chế độ polling (không cần HTTPS)
+TELEGRAM_MODE=polling npm start
+
+# Chạy bộ kiểm thử tự động
+npm test
+```
 
 ---
 
-## Lưu ý bảo mật
+## Triển khai miễn phí lên Render từ GitHub
 
-- **Không bao giờ commit** thư mục `data/` hoặc file `.env` lên Git công khai vì chúng chứa `refresh_token` thật.
-- Nên đặt `STORAGE_SECRET` trong `.env` (chuỗi ngẫu nhiên dài >= 32 ký tự) để mã hóa token bằng **AES-256-GCM** trên đĩa.
-- Nếu triển khai lên VPS public, hãy đặt ứng dụng sau reverse proxy (Nginx / Caddy) kèm HTTPS và Basic Auth.
+1. Đẩy code lên GitHub:
+   ```bash
+   git add .
+   git commit -m "Update Telegram Bot for direct email lookup and customer self-import"
+   git push
+   ```
+2. Vào [Render Dashboard](https://dashboard.render.com) → **New +** → **Blueprint** (hoặc **Web Service**) → chọn repo `PXT-01/docmail`.
+3. Điền các biến môi trường:
+   - `ADMIN_PASSWORD` *(mật khẩu quản trị Website của bạn)*
+   - `TELEGRAM_BOT_TOKEN` & `TELEGRAM_BOT_USERNAME`
+   - `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` *(để dữ liệu không bao giờ mất khi redeploy)*
+   - `STORAGE_SECRET` & `TELEGRAM_WEBHOOK_SECRET` *(nếu dùng Blueprint `render.yaml`, Render sẽ tự sinh sẵn)*
+4. Sau khi Deploy xong:
+   - Mở `https://<ten-app>.onrender.com`, đăng nhập bằng `ADMIN_PASSWORD`, import tài khoản và bấm biểu tượng **Phân quyền Telegram** trên tài khoản để điền `Telegram User ID` của khách hàng.
+   - Khách hàng mở Telegram Bot, gửi địa chỉ email vào chat là đọc được ngay **Inbox / Junk Mail**!
