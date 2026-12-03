@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: outlook-mail-reader
+    name: xtmail
     runtime: node
     plan: free
     buildCommand: npm install --omit=dev
@@ -18,8 +18,6 @@ services:
       - key: TELEGRAM_WEBHOOK_SECRET
         generateValue: true
       - key: ADMIN_PASSWORD
-        sync: false
-      - key: ADMIN_TELEGRAM_IDS
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false

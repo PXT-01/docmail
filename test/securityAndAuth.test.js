@@ -4,11 +4,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { config } from '../src/config.js';
-import { MailboxStorage, ADMIN_OWNER_ID } from '../src/services/storage.js';
+import { MailboxStorage } from '../src/services/storage.js';
 import { isEncryptedValue } from '../src/services/cryptoBox.js';
 import { redactSensitive } from '../src/utils/logger.js';
 import { createApp } from '../src/server.js';
-import { parseTokenLine } from '../src/services/tokenParser.js';
 import { invokeApp } from './helpers/invokeApp.js';
 
 const DUMMY_REFRESH_TOKEN =
@@ -22,11 +21,11 @@ function extractCookies(res) {
   return list.map((c) => c.split(';')[0]).join('; ');
 }
 
-test('encrypts credentials at rest, preserves legacy data without re-importing, and survives redeploy via cloud KV', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-kv-test-'));
+test('encrypts credentials at rest, preserves legacy data without re-importing, and makes all accounts immediately accessible without Telegram ID gating', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-kv-test-'));
   t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
 
-  // 1. Write a v1 legacy mailboxes.json (no ownerId, plaintext token) to verify zero-loss migration
+  // 1. Write a v1 legacy mailboxes.json (plaintext token) to verify zero-loss migration
   const legacyFile = path.join(tmpDir, 'legacy.json');
   await fs.writeFile(
     legacyFile,
@@ -78,12 +77,9 @@ test('encrypts credentials at rest, preserves legacy data without re-importing, 
     kvToken: 'fake-kv-token',
   });
 
-  const adminList = await store1.listByOwner(ADMIN_OWNER_ID);
-  assert.equal(adminList.length, 1);
-  assert.equal(adminList[0].email, 'legacy_account@outlook.com');
-
-  // Grant permission to Telegram User 88888
-  await store1.setTelegramPermissions(adminList[0].id, ADMIN_OWNER_ID, ['88888']);
+  const allBoxes = await store1.listAll();
+  assert.equal(allBoxes.length, 1);
+  assert.equal(allBoxes[0].email, 'legacy_account@outlook.com');
 
   // Verify disk file is now encrypted (never plaintext)
   const rawDisk = await fs.readFile(legacyFile, 'utf8');
@@ -100,19 +96,10 @@ test('encrypts credentials at rest, preserves legacy data without re-importing, 
     kvToken: 'fake-kv-token',
   });
 
-  const foundForTg = await storeAfterRedeploy.findAccessibleByEmailForTelegram(
-    'legacy_account@outlook.com',
-    '88888',
-  );
-  assert.ok(foundForTg);
-  assert.equal(foundForTg.refreshToken, DUMMY_REFRESH_TOKEN);
-
-  // Unauthorized Telegram User 99999 cannot access it
-  const blockedTg = await storeAfterRedeploy.findAccessibleByEmailForTelegram(
-    'legacy_account@outlook.com',
-    '99999',
-  );
-  assert.equal(blockedTg, null);
+  // Any Telegram user can immediately find the imported email without needing Telegram ID assignment
+  const foundUserA = await storeAfterRedeploy.findByEmail('legacy_account@outlook.com');
+  assert.ok(foundUserA);
+  assert.equal(foundUserA.refreshToken, DUMMY_REFRESH_TOKEN);
 });
 
 test('redacts tokens, secrets, and auth codes from log messages', () => {
@@ -125,8 +112,8 @@ test('redacts tokens, secrets, and auth codes from log messages', () => {
   assert.ok(clean.includes('[REDACTED]'));
 });
 
-test('protects Admin Web API with ADMIN_PASSWORD, blocks CSRF, and manages Telegram permissions', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-admin-test-'));
+test('protects Admin Web API when ADMIN_PASSWORD is set and blocks CSRF', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-admin-test-'));
   const prevAdminPass = config.adminPassword;
   config.adminPassword = 'TopSecretAdminPass2026';
 
@@ -141,7 +128,7 @@ test('protects Admin Web API with ADMIN_PASSWORD, blocks CSRF, and manages Teleg
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  // 1. Unauthenticated visitor cannot list or read mailboxes by email (401)
+  // 1. Unauthenticated visitor cannot list or read mailboxes by email when ADMIN_PASSWORD is set (401)
   const unauthList = await invokeApp(app, '/api/mailboxes');
   assert.equal(unauthList.status, 401);
 
@@ -174,7 +161,7 @@ test('protects Admin Web API with ADMIN_PASSWORD, blocks CSRF, and manages Teleg
   });
   assert.equal(csrfRes.status, 403);
 
-  // 5. Admin imports mailbox and assigns Telegram User IDs
+  // 5. Admin imports mailbox into unified pool -> immediately available by email lookup
   const importRes = await invokeApp(app, '/api/mailboxes/import', {
     method: 'POST',
     headers: {
@@ -183,30 +170,18 @@ test('protects Admin Web API with ADMIN_PASSWORD, blocks CSRF, and manages Teleg
     },
     body: {
       rawText: `alice@outlook.com|pass|${DUMMY_REFRESH_TOKEN}|${CLIENT_ID}`,
-      grantedTelegramIds: '1001, 2002',
     },
   });
   assert.equal(importRes.status, 201);
   const imported = await importRes.json();
-  assert.deepEqual(imported.mailboxes[0].grantedTelegramIds, ['1001', '2002']);
+  assert.equal(imported.mailboxes[0].email, 'alice@outlook.com');
 
-  // 6. Admin updates permissions via PATCH /api/mailboxes/:id/permissions
-  const mbId = imported.mailboxes[0].id;
-  const patchRes = await invokeApp(app, `/api/mailboxes/${mbId}/permissions`, {
-    method: 'PATCH',
-    headers: {
-      Cookie: adminCookie,
-      'X-Requested-With': 'XMLHttpRequest',
-    },
-    body: { telegramUserIds: '1001' },
-  });
-  assert.equal(patchRes.status, 200);
-  const patched = await patchRes.json();
-  assert.deepEqual(patched.mailbox.grantedTelegramIds, ['1001']);
+  const tgFound = await store.findByEmail('alice@outlook.com');
+  assert.ok(tgFound);
 });
 
 test('enforces HTTP rate limiting (429) and supports bot-only APP_MODE', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-rate-test-'));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-rate-test-'));
   const prevAuthLimit = config.authRateLimitPerMin;
   const prevEnableWeb = config.enableWeb;
   const prevAppMode = config.appMode;
@@ -227,6 +202,10 @@ test('enforces HTTP rate limiting (429) and supports bot-only APP_MODE', async (
 
   const homeRes = await invokeApp(app, '/');
   const cookie = extractCookies(homeRes);
+  const homeHtml = await homeRes.text();
+  assert.ok(homeHtml.includes('XTMail'));
+  assert.equal(homeHtml.includes('import-tg-ids'), false);
+  assert.equal(homeHtml.includes('perm-modal'), false);
 
   await invokeApp(app, '/api/mailboxes/preview', {
     method: 'POST',

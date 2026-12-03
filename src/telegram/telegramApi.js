@@ -105,6 +105,30 @@ export class TelegramApiClient {
     });
   }
 
+  async getFile(fileId) {
+    return this.call('getFile', { file_id: fileId });
+  }
+
+  async downloadFileText(filePath) {
+    if (!this.botToken) {
+      throw new Error('TELEGRAM_BOT_TOKEN is not configured.');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const res = await fetch(
+        `https://api.telegram.org/file/bot${this.botToken}/${String(filePath).replace(/^\/+/, '')}`,
+        { signal: controller.signal },
+      );
+      if (!res.ok) {
+        throw new Error(`Telegram file download HTTP ${res.status}`);
+      }
+      return await res.text();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async setMyCommands() {
     return this.call('setMyCommands', {
       commands: [

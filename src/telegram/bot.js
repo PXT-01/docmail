@@ -1,5 +1,6 @@
 import { config } from '../config.js';
-import { storage as defaultStorage } from '../services/storage.js';
+import { storage as defaultStorage, generateMailboxId } from '../services/storage.js';
+import { clearTokenCache } from '../services/oauth.js';
 import { fetchMessages, fetchMessageDetail } from '../services/mailService.js';
 import { stripHtml } from '../services/otpExtractor.js';
 import { SlidingWindowLimiter } from '../middleware/rateLimit.js';
@@ -7,10 +8,10 @@ import { logger, redactSensitive } from '../utils/logger.js';
 import { BOT_LANGUAGES, bt, detectTelegramLang, getBotLocale } from './i18n.js';
 import { TelegramApiClient } from './telegramApi.js';
 import { MessageRefStore } from './refStore.js';
-import { createCustomerImportSession } from './importSession.js';
 
 const PAGE_SIZE = 5;
 const BODY_CHUNK_CHARS = 2600;
+const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024; // 2MB
 const EMAIL_ONLY_REGEX = /^[^\s@|<>]+@[^\s@|<>]+\.[^\s@|<>]+$/i;
 
 function normalizeEmailCandidate(raw = '') {
@@ -59,12 +60,17 @@ function splitBodyIntoChunks(text = '', chunkSize = BODY_CHUNK_CHARS) {
   return chunks.length > 0 ? chunks : [''];
 }
 
-function looksLikePastedCredential(text = '') {
+function looksLikeImportPayload(text = '') {
   const s = String(text || '').trim();
   if (!s || s.startsWith('/')) return false;
-  if (s.includes('|') && s.includes('@') && s.length > 25) return true;
-  if (/\bM\.C[0-9]{3}_[A-Za-z0-9_.*!-]{20,}/.test(s)) return true;
-  if (/refresh_token|access_token/i.test(s) && s.length > 40) return true;
+  if (s.includes('|') || s.includes('\t')) return true;
+  const nonEmptyLines = s
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (nonEmptyLines.length > 1 && nonEmptyLines.some((l) => l.includes('@'))) {
+    return true;
+  }
   return false;
 }
 
@@ -129,34 +135,18 @@ export function createTelegramBot({
     };
   }
 
-  async function showMainMenu({ telegramUserId, chatId, messageId = null, lang }) {
-    const text = `${bt(lang, 'welcomeTitle')}\n\n${bt(lang, 'welcomeBody', { uid: escapeTgHtml(telegramUserId) })}`;
+  async function showMainMenu({ chatId, messageId = null, lang }) {
+    const text = `${bt(lang, 'welcomeTitle')}\n\n${bt(lang, 'welcomeBody')}`;
     const replyMarkup = buildMainMenuMarkup(lang);
     return telegramClient.editOrSend(chatId, messageId, text, { replyMarkup });
   }
 
-  async function showImportPrompt({ telegramUserId, chatId, messageId = null, lang }) {
-    const session = createCustomerImportSession({
-      telegramUserId,
-      chatId,
-      lang,
-    });
-
-    const isHttpsUrl = session.url.startsWith('https://');
-    const extraNote = isHttpsUrl
-      ? ''
-      : bt(lang, 'importLocalUrlNote', { url: escapeTgHtml(session.url) });
-    const text = `${bt(lang, 'importPromptTitle')}\n\n${bt(lang, 'importPromptBody')}${extraNote}`;
-
-    const rows = [];
-    if (isHttpsUrl) {
-      rows.push([{ text: bt(lang, 'btnOpenImportForm'), url: session.url }]);
-    }
-    rows.push([{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]);
-
-    return telegramClient.editOrSend(chatId, messageId, text, {
-      replyMarkup: { inline_keyboard: rows },
-    });
+  async function showImportPrompt({ chatId, messageId = null, lang }) {
+    const text = `${bt(lang, 'importPromptTitle')}\n\n${bt(lang, 'importPromptBody')}`;
+    const replyMarkup = {
+      inline_keyboard: [[{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]],
+    };
+    return telegramClient.editOrSend(chatId, messageId, text, { replyMarkup });
   }
 
   async function showLanguageMenu({ chatId, messageId = null, lang }) {
@@ -173,13 +163,82 @@ export function createTelegramBot({
     });
   }
 
+  async function handleDirectImport({ telegramUserId, chatId, lang, rawText }) {
+    let summary;
+    try {
+      summary = await storageInstance.importRawTextUnified(rawText);
+    } catch (err) {
+      logger.error('[telegram] Direct import failed:', err);
+      const errText = bt(lang, 'errFetchMail', {
+        reason: escapeTgHtml(truncateStr(redactSensitive(err.message), 140)),
+      });
+      return telegramClient.sendMessage(chatId, errText, {
+        replyMarkup: buildMainMenuMarkup(lang),
+      });
+    }
+
+    if (
+      summary.createdCount === 0 &&
+      summary.duplicateCount === 0 &&
+      summary.failedCount === 0
+    ) {
+      return telegramClient.sendMessage(chatId, bt(lang, 'invalidInputHint'), {
+        replyMarkup: buildMainMenuMarkup(lang),
+      });
+    }
+
+    const validEmails = Array.from(
+      new Set([...summary.createdEmails, ...summary.duplicateEmails]),
+    );
+    for (const email of validEmails) {
+      clearTokenCache(generateMailboxId(email));
+    }
+
+    const statsText = bt(lang, 'importNotifyStats', {
+      created: summary.createdCount,
+      duplicates: summary.duplicateCount,
+      failed: summary.failedCount,
+    });
+
+    // If a single valid account was pasted, attach its Inbox / Junk Mail buttons immediately!
+    if (validEmails.length === 1) {
+      const mb = await storageInstance.findByEmail(validEmails[0]);
+      if (mb) {
+        const mbRef = refStore.putMailbox(telegramUserId, mb.id);
+        const label = escapeTgHtml(mb.displayEmail || mb.email);
+        const text = `${bt(lang, 'importNotifyTitle')}\n\n${statsText}\n\n${bt(lang, 'mailboxFoundBody', { email: label })}`;
+        return telegramClient.sendMessage(chatId, text, {
+          replyMarkup: buildMailboxCardMarkup(lang, mbRef),
+        });
+      }
+    }
+
+    let extraBlock = '';
+    if (validEmails.length > 0) {
+      const sample = validEmails
+        .slice(0, 8)
+        .map((e) => `  • <code>${escapeTgHtml(e)}</code>`)
+        .join('\n');
+      const moreCount = validEmails.length - 8;
+      const moreLine = moreCount > 0 ? `\n  <i>(+${moreCount})</i>` : '';
+      extraBlock = `\n\n${sample}${moreLine}\n${bt(lang, 'importNotifyReady')}`;
+    } else if (summary.failedLines.length > 0) {
+      const firstErr = escapeTgHtml(
+        truncateStr(redactSensitive(summary.failedLines[0].error || ''), 120),
+      );
+      extraBlock = firstErr ? `\n\n⚠️ ${firstErr}` : '';
+    }
+
+    const fullText = `${bt(lang, 'importNotifyTitle')}\n\n${statsText}${extraBlock}`;
+    return telegramClient.sendMessage(chatId, fullText, {
+      replyMarkup: buildMainMenuMarkup(lang),
+    });
+  }
+
   async function handleEmailLookup({ telegramUserId, chatId, messageId = null, lang, emailQuery }) {
     let mb;
     try {
-      mb = await storageInstance.findAccessibleByEmailForTelegram(
-        emailQuery,
-        telegramUserId,
-      );
+      mb = await storageInstance.findByEmail(emailQuery);
     } catch (err) {
       logger.error('[telegram] Storage lookup error:', err);
       const errText = bt(lang, 'errFetchMail', {
@@ -193,7 +252,6 @@ export function createTelegramBot({
     if (!mb) {
       const text = bt(lang, 'mailboxNotFound', {
         email: escapeTgHtml(emailQuery.trim()),
-        uid: escapeTgHtml(telegramUserId),
       });
       return telegramClient.editOrSend(chatId, messageId, text, {
         replyMarkup: {
@@ -215,9 +273,7 @@ export function createTelegramBot({
 
   async function showMailboxCardByRef({ telegramUserId, chatId, messageId = null, lang, mbRef }) {
     const mailboxId = refStore.getMailbox(telegramUserId, mbRef);
-    const mb = mailboxId
-      ? await storageInstance.getByIdForTelegram(mailboxId, telegramUserId)
-      : null;
+    const mb = mailboxId ? await storageInstance.getById(mailboxId) : null;
 
     if (!mb) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
@@ -244,9 +300,7 @@ export function createTelegramBot({
     page = 1,
   }) {
     const mailboxId = refStore.getMailbox(telegramUserId, mbRef);
-    const mb = mailboxId
-      ? await storageInstance.getByIdForTelegram(mailboxId, telegramUserId)
-      : null;
+    const mb = mailboxId ? await storageInstance.getById(mailboxId) : null;
 
     if (!mb) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
@@ -375,8 +429,7 @@ export function createTelegramBot({
       });
     }
 
-    // Re-verify permission on every read
-    const mb = await storageInstance.getByIdForTelegram(ref.mailboxId, telegramUserId);
+    const mb = await storageInstance.getById(ref.mailboxId);
     if (!mb) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
         replyMarkup: {
@@ -407,7 +460,9 @@ export function createTelegramBot({
         `👤 <b>${escapeTgHtml(bt(lang, 'detailFrom'))}:</b> ${escapeTgHtml(fromStr)}`,
       ];
       if (dateStr) {
-        headerLines.push(`🕒 <b>${escapeTgHtml(bt(lang, 'detailTime'))}:</b> ${escapeTgHtml(dateStr)}`);
+        headerLines.push(
+          `🕒 <b>${escapeTgHtml(bt(lang, 'detailTime'))}:</b> ${escapeTgHtml(dateStr)}`,
+        );
       }
       if (detail.otpCodes?.length > 0) {
         const otpHtml = detail.otpCodes.map((c) => `<code>${escapeTgHtml(c)}</code>`).join('  ');
@@ -461,6 +516,36 @@ export function createTelegramBot({
     }
   }
 
+  async function handleDocumentImport({ telegramUserId, chatId, lang, doc }) {
+    if (Number(doc.file_size || 0) > MAX_IMPORT_FILE_BYTES) {
+      return telegramClient.sendMessage(chatId, bt(lang, 'errFileTooLarge'), {
+        replyMarkup: buildMainMenuMarkup(lang),
+      });
+    }
+
+    try {
+      const fileInfo = await telegramClient.getFile(doc.file_id);
+      if (!fileInfo?.file_path) {
+        throw new Error('Không đọc được đường dẫn file từ Telegram.');
+      }
+      const content = await telegramClient.downloadFileText(fileInfo.file_path);
+      return await handleDirectImport({
+        telegramUserId,
+        chatId,
+        lang,
+        rawText: content,
+      });
+    } catch (err) {
+      logger.warn('[telegram] Document import failed:', err.message);
+      const errText = bt(lang, 'errFetchMail', {
+        reason: escapeTgHtml(truncateStr(redactSensitive(err.message), 120)),
+      });
+      return telegramClient.sendMessage(chatId, errText, {
+        replyMarkup: buildMainMenuMarkup(lang),
+      });
+    }
+  }
+
   async function handleMessage(msg) {
     if (!msg?.from?.id || !msg?.chat?.id) return;
 
@@ -482,17 +567,65 @@ export function createTelegramBot({
       return;
     }
 
-    const rawText = String(msg.text || '').trim();
+    // 1. Direct .txt / .csv file upload in Telegram chat
+    if (msg.document?.file_id) {
+      const fileName = String(msg.document.file_name || '').toLowerCase();
+      const mimeType = String(msg.document.mime_type || '').toLowerCase();
+      if (
+        fileName.endsWith('.txt') ||
+        fileName.endsWith('.csv') ||
+        mimeType.startsWith('text/')
+      ) {
+        await handleDocumentImport({ telegramUserId, chatId, lang, doc: msg.document });
+        return;
+      }
+    }
 
-    // Do not accept raw credentials pasted directly into chat; guide user to Secure Import UI
-    if (looksLikePastedCredential(rawText)) {
-      await telegramClient.sendMessage(chatId, bt(lang, 'tokenPasteRejected'), {
+    const rawText = String(msg.text || '').trim();
+    if (!rawText) {
+      await telegramClient.sendMessage(chatId, bt(lang, 'invalidInputHint'), {
         replyMarkup: buildMainMenuMarkup(lang),
       });
       return;
     }
 
-    // Direct email lookup when user sends an email address!
+    // 2. Slash commands (/start, /menu, /import [optional lines], /lang)
+    if (rawText.startsWith('/')) {
+      const firstToken = rawText.split(/\s+/)[0];
+      const cmd = firstToken.split('@')[0].toLowerCase();
+      const remainder = rawText.slice(firstToken.length).trim();
+
+      switch (cmd) {
+        case '/start':
+        case '/menu':
+          await showMainMenu({ chatId, lang });
+          return;
+        case '/import':
+          if (remainder && looksLikeImportPayload(remainder)) {
+            await handleDirectImport({ telegramUserId, chatId, lang, rawText: remainder });
+          } else {
+            await showImportPrompt({ chatId, lang });
+          }
+          return;
+        case '/lang':
+        case '/language':
+          await showLanguageMenu({ chatId, lang });
+          return;
+        default:
+          await telegramClient.sendMessage(chatId, bt(lang, 'invalidInputHint'), {
+            replyMarkup: buildMainMenuMarkup(lang),
+          });
+          return;
+      }
+    }
+
+    // 3. Direct token paste in chat (single or multiline email|password|refresh_token|client_id)
+    if (looksLikeImportPayload(rawText)) {
+      await handleDirectImport({ telegramUserId, chatId, lang, rawText });
+      return;
+    }
+
+    // 4. Direct email lookup when user sends an email address
     const emailCandidate = normalizeEmailCandidate(rawText);
     if (EMAIL_ONLY_REGEX.test(emailCandidate)) {
       await handleEmailLookup({
@@ -504,25 +637,9 @@ export function createTelegramBot({
       return;
     }
 
-    const cmd = rawText.split(/\s+/)[0].split('@')[0].toLowerCase();
-    switch (cmd) {
-      case '/start':
-      case '/menu':
-        await showMainMenu({ telegramUserId, chatId, lang });
-        break;
-      case '/import':
-        await showImportPrompt({ telegramUserId, chatId, lang });
-        break;
-      case '/lang':
-      case '/language':
-        await showLanguageMenu({ chatId, lang });
-        break;
-      default:
-        await telegramClient.sendMessage(chatId, bt(lang, 'invalidInputHint'), {
-          replyMarkup: buildMainMenuMarkup(lang),
-        });
-        break;
-    }
+    await telegramClient.sendMessage(chatId, bt(lang, 'invalidInputHint'), {
+      replyMarkup: buildMainMenuMarkup(lang),
+    });
   }
 
   async function handleCallbackQuery(cb) {
@@ -554,13 +671,13 @@ export function createTelegramBot({
 
     if (data === 'm:home') {
       await telegramClient.answerCallbackQuery(cb.id);
-      await showMainMenu({ telegramUserId, chatId, messageId, lang });
+      await showMainMenu({ chatId, messageId, lang });
       return;
     }
 
     if (data === 'm:imp') {
       await telegramClient.answerCallbackQuery(cb.id);
-      await showImportPrompt({ telegramUserId, chatId, messageId, lang });
+      await showImportPrompt({ chatId, messageId, lang });
       return;
     }
 
@@ -577,7 +694,7 @@ export function createTelegramBot({
         await telegramClient.answerCallbackQuery(cb.id, {
           text: bt(nextLang, 'langUpdated'),
         });
-        await showMainMenu({ telegramUserId, chatId, messageId, lang: nextLang });
+        await showMainMenu({ chatId, messageId, lang: nextLang });
       }
       return;
     }

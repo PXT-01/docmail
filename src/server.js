@@ -94,7 +94,7 @@ export function createApp({
       res.json({
         ok: true,
         mode: config.appMode,
-        service: 'outlook-telegram-mail-bot',
+        service: 'xtmail-bot',
       });
     });
   }
@@ -122,7 +122,7 @@ if (isDirectRun) {
   const { app, bot } = createApp();
   const server = app.listen(config.port, config.host, async () => {
     logger.info(
-      `\n  [Outlook Mail Server] Mode=${config.appMode} listening at http://${config.host}:${config.port}`,
+      `\n  [XTMail Server] Mode=${config.appMode} listening at http://${config.host}:${config.port}`,
     );
     if (config.enableBot) {
       await bot.initializeDelivery();

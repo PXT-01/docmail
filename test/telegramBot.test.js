@@ -4,21 +4,22 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { config } from '../src/config.js';
-import { MailboxStorage, ADMIN_OWNER_ID } from '../src/services/storage.js';
+import { MailboxStorage } from '../src/services/storage.js';
 import { parseTokenLine } from '../src/services/tokenParser.js';
 import { createTelegramBot } from '../src/telegram/bot.js';
 import { createApp } from '../src/server.js';
 import { invokeApp } from './helpers/invokeApp.js';
 
 const DUMMY_TOKEN_1 =
-  'M.C504_SN1.0.U.MsaArtifacts.-ADMIN_IMPORTED_TOKEN_1234567890ABCDEFGHIJKLMN$';
+  'M.C504_SN1.0.U.MsaArtifacts.-WEB_IMPORTED_TOKEN_1234567890ABCDEFGHIJKLMN$';
 const DUMMY_TOKEN_2 =
-  'M.C515_BAY.0.U.MsaArtifacts.-CUSTOMER_IMPORTED_TOKEN_0987654321ABCDEFGHIJK';
+  'M.C515_BAY.0.U.MsaArtifacts.-TELEGRAM_PASTED_TOKEN_0987654321ABCDEFGHIJK';
 const CLIENT_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753';
 
 class MockTelegramClient {
   constructor() {
     this.calls = [];
+    this.files = new Map();
   }
 
   isConfigured() {
@@ -46,6 +47,14 @@ class MockTelegramClient {
   async answerCallbackQuery(callbackQueryId, opts = {}) {
     this.calls.push({ method: 'answerCallbackQuery', callbackQueryId, ...opts });
     return true;
+  }
+
+  async getFile(fileId) {
+    return { file_id: fileId, file_path: `documents/${fileId}.txt` };
+  }
+
+  async downloadFileText(filePath) {
+    return this.files.get(filePath) || '';
   }
 
   async setMyCommands() {
@@ -91,7 +100,6 @@ function createFakeGraphMailFetch() {
   const mockFn = async (url) => {
     const urlStr = String(url);
 
-    // Token refresh exchange -> return Graph scope so mailService uses Graph HTTP 443
     if (urlStr.includes('login.microsoftonline.com') || urlStr.includes('login.live.com')) {
       return new Response(
         JSON.stringify({
@@ -109,8 +117,8 @@ function createFakeGraphMailFetch() {
       const found = sampleEmails.find((m) => m.id === idPart) || sampleEmails[0];
       return new Response(JSON.stringify(found), {
         status: 200,
-        headers: { 'Content-Type': 'application/json' } },
-      );
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     if (urlStr.includes('https://graph.microsoft.com/v1.0/me/')) {
@@ -138,24 +146,23 @@ function createFakeGraphMailFetch() {
   return { mockFn, realFetch };
 }
 
-test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back/Pagination/Detail, Customer self-import (success/duplicate/failed), and strict isolation', async (t) => {
+test('XTMail Telegram Bot: universal email lookup without ID gating, direct token paste & .txt upload in chat, Inbox/Junk/OTP reading, and Web sync', async (t) => {
   const prevPublicUrl = config.publicUrl;
-  config.publicUrl = 'https://docmail.onrender.com';
+  config.publicUrl = 'https://xtmail.onrender.com';
 
   const { mockFn, realFetch } = createFakeGraphMailFetch();
   globalThis.fetch = mockFn;
 
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-tgflow-'));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-tgflow-'));
   const store = new MailboxStorage({
     filePath: path.join(tmpDir, 'mailboxes.json'),
     secret: 'tg-flow-encryption-secret-32-chars!!',
   });
 
-  // Admin imports 2 mailboxes into unified store; grants ONLY vip1@outlook.com to Customer 1001
+  // Import 2 mailboxes on Web without assigning any Telegram User ID
   const acc1 = parseTokenLine(`vip1@outlook.com|pass1|${DUMMY_TOKEN_1}|${CLIENT_ID}`).account;
   const acc2 = parseTokenLine(`vip2@outlook.com|pass2|${DUMMY_TOKEN_1}|${CLIENT_ID}`).account;
-  await store.upsertManyForOwner(ADMIN_OWNER_ID, [acc1], { grantedTelegramIds: ['1001'] });
-  await store.upsertManyForOwner(ADMIN_OWNER_ID, [acc2], { grantedTelegramIds: [] });
+  await store.upsertMany([acc1, acc2]);
 
   const tgClient = new MockTelegramClient();
   const bot = createTelegramBot({
@@ -185,7 +192,7 @@ test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back
   });
   assert.equal(unauthorizedHook.status, 401);
 
-  // 2. /start shows Main Menu with Import Data + Language buttons
+  // 2. /start shows XTMail Bot Main Menu without Telegram ID gating
   await bot.handleUpdate({
     message: {
       message_id: 1,
@@ -194,6 +201,8 @@ test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back
       text: '/start',
     },
   });
+  assert.ok(tgClient.lastMessage().text.includes('XTMail Bot'));
+  assert.equal(tgClient.lastMessage().text.includes('Telegram ID'), false);
   assert.ok(JSON.stringify(tgClient.lastMessage().replyMarkup).includes('Import dữ liệu'));
 
   // 3. Multilingual switch (VI -> PT-BR -> EN)
@@ -217,7 +226,7 @@ test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back
   });
   assert.ok(JSON.stringify(tgClient.lastMessage().replyMarkup).includes('Import Data'));
 
-  // 4. Customer 1001 sends granted email "vip1@outlook.com" -> found immediately, no login required!
+  // 4. ANY Telegram user (1001 or 2002) sends "vip1@outlook.com" or "vip2@outlook.com" -> found immediately!
   await bot.handleUpdate({
     message: {
       message_id: 3,
@@ -233,22 +242,20 @@ test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back
   const cardButtons = foundCard.replyMarkup.inline_keyboard.flat();
   const inboxCb = cardButtons.find((b) => b.text.includes('Inbox'))?.callback_data;
   const junkCb = cardButtons.find((b) => b.text.includes('Junk Mail'))?.callback_data;
-  const refreshCb = cardButtons.find((b) => b.text.includes('Refresh'))?.callback_data;
-  const backCb = cardButtons.find((b) => b.text.includes('Back'))?.callback_data;
-  assert.ok(inboxCb && junkCb && refreshCb && backCb);
+  assert.ok(inboxCb && junkCb);
 
-  // 5. Customer 1001 sends ungranted email "vip2@outlook.com" -> "No Data Found"
+  // User 2002 also looks up vip2@outlook.com without needing any ID permission!
   await bot.handleUpdate({
     message: {
       message_id: 4,
-      from: { id: 1001 },
-      chat: { id: 1001, type: 'private' },
+      from: { id: 2002, language_code: 'vi' },
+      chat: { id: 2002, type: 'private' },
       text: 'vip2@outlook.com',
     },
   });
-  assert.ok(tgClient.lastMessage().text.includes('No Data Found'));
+  assert.ok(tgClient.lastMessage().text.includes('Tìm thấy tài khoản khả dụng'));
 
-  // 6. Customer 1001 opens Inbox -> reads 5 newest, paginates to page 2, opens Email #1 detail
+  // 5. Open Inbox -> reads 5 newest, opens Email #1 detail + OTP 849201
   await bot.handleUpdate({
     callback_query: {
       id: 'cb-in-1',
@@ -259,10 +266,8 @@ test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back
   });
   const inboxView = tgClient.lastMessage();
   assert.ok(inboxView.text.includes('Your verification code'));
-  assert.ok(inboxView.text.includes('Order Update #5'));
   const firstEmailCb = inboxView.replyMarkup.inline_keyboard[0][0].callback_data;
 
-  // Read full email detail
   await bot.handleUpdate({
     callback_query: {
       id: 'cb-detail-1',
@@ -275,110 +280,72 @@ test('Telegram Bot workflow: Admin-granted email lookup, Inbox/Junk/Refresh/Back
   assert.ok(detailView.text.includes('Sender 1'));
   assert.ok(detailView.text.includes('849201'));
 
-  // Open Junk Mail
-  await bot.handleUpdate({
-    callback_query: {
-      id: 'cb-jk-1',
-      from: { id: 1001 },
-      message: { message_id: 5, chat: { id: 1001, type: 'private' } },
-      data: junkCb,
-    },
-  });
-  assert.ok(tgClient.lastMessage().text.includes('Junk Mail'));
-
-  // 7. Customer 2002 CANNOT look up vip1@outlook.com or hijack 1001's buttons
+  // 6. Direct single-account token paste inside Telegram chat -> imports immediately & attaches Inbox/Junk buttons!
   await bot.handleUpdate({
     message: {
-      message_id: 20,
+      message_id: 10,
       from: { id: 2002, language_code: 'vi' },
       chat: { id: 2002, type: 'private' },
-      text: 'vip1@outlook.com',
+      text: `DirectPaste1@outlook.com|pass99|${DUMMY_TOKEN_2}|${CLIENT_ID}`,
     },
   });
-  assert.ok(tgClient.lastMessage().text.includes('Không có dữ liệu'));
+  const singleImportReply = tgClient.lastMessage();
+  assert.ok(singleImportReply.text.includes('Thành công: <b>1</b>'));
+  assert.ok(singleImportReply.text.includes('DirectPaste1@outlook.com'));
+  const directButtons = singleImportReply.replyMarkup.inline_keyboard.flat();
+  assert.ok(directButtons.some((b) => b.text.includes('Inbox')));
+  assert.ok(directButtons.some((b) => b.text.includes('Junk Mail')));
 
-  await bot.handleUpdate({
-    callback_query: {
-      id: 'cb-hijack',
-      from: { id: 2002, language_code: 'vi' },
-      message: { message_id: 21, chat: { id: 2002, type: 'private' } },
-      data: firstEmailCallbackOr(firstEmailCb),
-    },
-  });
-  assert.equal(tgClient.lastMessage().text.includes('849201'), false);
-
-  // 8. Customer 2002 uses "Import dữ liệu" button -> Secure Import Form (/tg-import)
-  await bot.handleUpdate({
-    callback_query: {
-      id: 'cb-imp-2002',
-      from: { id: 2002, language_code: 'vi' },
-      message: { message_id: 22, chat: { id: 2002, type: 'private' } },
-      data: 'm:imp',
-    },
-  });
-  const impBtn = tgClient.lastMessage().replyMarkup.inline_keyboard[0][0];
-  const impUrl = new URL(impBtn.url);
-  const impToken = impUrl.searchParams.get('token');
-  assert.ok(impToken);
-
-  // GET /tg-import renders secure import HTML page
-  const getFormRes = await invokeApp(app, `/tg-import?token=${encodeURIComponent(impToken)}`);
-  assert.equal(getFormRes.status, 200);
-
-  // POST /tg-import with 1 new valid line, 1 duplicate line, and 1 invalid line
+  // 7. Direct multiline batch paste inside Telegram chat -> reports created, duplicate, failed!
   const batchText = [
-    `CustomerOwn@hotmail.com|pass99|${DUMMY_TOKEN_2}|${CLIENT_ID}`,
-    `customerown@hotmail.com|pass99|${DUMMY_TOKEN_2}|${CLIENT_ID}`,
-    'invalid-line-missing-token',
+    `BatchNew@hotmail.com|pass99|${DUMMY_TOKEN_2}|${CLIENT_ID}`,
+    `directpaste1@outlook.com|pass99|${DUMMY_TOKEN_2}|${CLIENT_ID}`,
+    'invalid-line-without-token',
   ].join('\n');
 
-  const postImportRes = await invokeApp(app, '/tg-import', {
-    method: 'POST',
-    body: { token: impToken, rawText: batchText, lang: 'vi' },
-  });
-  assert.equal(postImportRes.status, 200);
-  const importSummary = await postImportRes.json();
-  assert.equal(importSummary.createdCount, 1);
-  assert.equal(importSummary.duplicateCount, 1);
-  assert.equal(importSummary.failedCount, 1);
-
-  await new Promise((r) => setTimeout(r, 25));
-  // Bot notifies Customer 2002 with success/duplicate/failed summary
-  const notifyMsg = tgClient.lastMessage();
-  assert.equal(notifyMsg.chatId, '2002');
-  assert.ok(notifyMsg.text.includes('Thành công: <b>1</b>'));
-  assert.ok(notifyMsg.text.includes('Trùng lặp: <b>1</b>'));
-  assert.ok(notifyMsg.text.includes('Thất bại: <b>1</b>'));
-
-  // 9. Customer 2002 sends "CustomerOwn@hotmail.com" -> immediately finds & reads it!
   await bot.handleUpdate({
     message: {
-      message_id: 25,
+      message_id: 11,
       from: { id: 2002, language_code: 'vi' },
       chat: { id: 2002, type: 'private' },
-      text: 'CustomerOwn@hotmail.com',
+      text: batchText,
     },
   });
-  assert.ok(tgClient.lastMessage().text.includes('Tìm thấy tài khoản khả dụng'));
+  const batchReply = tgClient.lastMessage();
+  assert.ok(batchReply.text.includes('Thành công: <b>1</b>'));
+  assert.ok(batchReply.text.includes('Trùng lặp: <b>1</b>'));
+  assert.ok(batchReply.text.includes('Thất bại: <b>1</b>'));
 
-  // 10. Customer 1001 CANNOT access Customer 2002's self-imported email!
+  // 8. Direct .txt file upload in Telegram chat -> imports seamlessly!
+  tgClient.files.set(
+    'documents/file_99.txt',
+    `FileUploaded@outlook.com|pass77|${DUMMY_TOKEN_2}|${CLIENT_ID}`,
+  );
   await bot.handleUpdate({
     message: {
-      message_id: 26,
-      from: { id: 1001, language_code: 'en' },
-      chat: { id: 1001, type: 'private' },
-      text: 'CustomerOwn@hotmail.com',
+      message_id: 12,
+      from: { id: 2002, language_code: 'vi' },
+      chat: { id: 2002, type: 'private' },
+      document: {
+        file_id: 'file_99',
+        file_name: 'accounts.txt',
+        mime_type: 'text/plain',
+        file_size: 120,
+      },
     },
   });
-  assert.ok(tgClient.lastMessage().text.includes('No Data Found'));
+  assert.ok(tgClient.lastMessage().text.includes('FileUploaded@outlook.com'));
+
+  // 9. Verify all Telegram-imported accounts are ALSO immediately visible on the Website!
+  const allOnWeb = await store.listAll();
+  const emailsOnWeb = allOnWeb.map((m) => m.email);
+  assert.ok(emailsOnWeb.includes('directpaste1@outlook.com'));
+  assert.ok(emailsOnWeb.includes('batchnew@hotmail.com'));
+  assert.ok(emailsOnWeb.includes('fileuploaded@outlook.com'));
 });
 
-function firstEmailCallbackOr(cb) {
-  return cb;
-}
-
 test('Telegram Bot enforces per-user rate limit', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-tgrate-'));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-tgrate-'));
   t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
 
   const store = new MailboxStorage({

@@ -212,8 +212,7 @@ export function requireWebAuth(req, res, next) {
   }
 
   req.webSessionId = sessionId;
-  // On local dev (127.0.0.1), share unified 'admin' store so Website & Telegram Bot share imported accounts directly
-  req.ownerId = config.isProduction ? `web:${sessionId}` : ADMIN_OWNER_ID;
-  req.isAdmin = !config.isProduction;
+  req.ownerId = ADMIN_OWNER_ID;
+  req.isAdmin = true;
   next();
 }

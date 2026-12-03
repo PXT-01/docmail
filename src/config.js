@@ -61,7 +61,7 @@ export const config = {
     process.cwd(),
     process.env.DATA_FILE || './data/mailboxes.json',
   ),
-  fallbackTmpDir: path.join(os.tmpdir(), 'outlook-token-mail-reader'),
+  fallbackTmpDir: path.join(os.tmpdir(), 'xtmail'),
   storageSecret: process.env.STORAGE_SECRET || '',
   kvRestApiUrl: cleanUrl(process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || ''),
   kvRestApiToken: (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim(),

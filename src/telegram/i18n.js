@@ -6,12 +6,11 @@ export const BOT_LANGUAGES = [
 
 export const BOT_STRINGS = {
   vi: {
-    welcomeTitle: '📬 <b>Outlook / Hotmail Mail Bot</b>',
+    welcomeTitle: '📬 <b>XTMail Bot</b>',
     welcomeBody:
-      'Gửi trực tiếp <b>địa chỉ email</b> (ví dụ: <code>example@outlook.com</code>) vào cuộc trò chuyện này để tra cứu và đọc nhanh hòm thư bạn được phép sử dụng.\n\n🆔 Telegram ID của bạn: <code>{uid}</code>',
+      '• Gửi trực tiếp <b>địa chỉ email</b> (ví dụ: <code>example@outlook.com</code>) để tra cứu và đọc hòm thư ngay.\n• Hoặc <b>dán trực tiếp dữ liệu token</b> (1 hoặc nhiều dòng <code>email|password|refresh_token|client_id</code>, hoặc gửi file <code>.txt</code>) ngay trong khung chat này để import luôn mà không cần ra web.',
 
     btnImportData: '📥 Import dữ liệu',
-    btnOpenImportForm: '🔐 Mở giao diện Import bảo mật',
     btnInbox: '📥 Inbox',
     btnJunk: '🛡️ Junk Mail',
     btnRefresh: '🔄 Làm mới',
@@ -27,24 +26,23 @@ export const BOT_STRINGS = {
     mailboxFoundBody:
       '📧 Email: <code>{email}</code>\n\nChọn thư mục bên dưới để đọc thư ngay (không cần đăng nhập lại):',
     mailboxNotFound:
-      '❌ <b>Không có dữ liệu</b>\n\nKhông tìm thấy tài khoản khả dụng cho <code>{email}</code> hoặc email này chưa được cấp quyền cho Telegram ID <code>{uid}</code>.',
+      '❌ <b>Không tìm thấy dữ liệu</b>\n\nEmail <code>{email}</code> chưa được import vào hệ thống.\n💡 Dán trực tiếp dòng token <code>email|password|refresh_token|client_id</code> vào chat này để import ngay!',
     invalidInputHint:
-      '💡 Vui lòng gửi một <b>địa chỉ email hợp lệ</b> (ví dụ: <code>name@outlook.com</code>) để tra cứu hòm thư, hoặc nhấn <b>Import dữ liệu</b> bên dưới.',
+      '💡 Gửi <b>địa chỉ email</b> (ví dụ: <code>name@outlook.com</code>) để đọc thư, hoặc dán trực tiếp dòng token <code>email|password|refresh_token|client_id</code> vào khung chat để import ngay.',
 
-    importPromptTitle: '📥 <b>Import dữ liệu tài khoản</b>',
+    importPromptTitle: '📥 <b>Import dữ liệu trực tiếp trên Telegram</b>',
     importPromptBody:
-      'Nhấn nút bên dưới để mở giao diện nhập liệu bảo mật (hỗ trợ dán nhiều dòng hoặc tải file <code>.txt</code> theo định dạng <code>email|password|refresh_token|client_id</code>).\n\n🔒 Dữ liệu bạn import chỉ thuộc phạm vi sử dụng của riêng bạn.',
-    importLocalUrlNote: '\n\n🔗 Liên kết nhập liệu:\n{url}',
+      'Dán trực tiếp <b>1 hoặc nhiều dòng</b> tài khoản ngay vào khung chat này (hoặc gửi file <code>.txt</code> / <code>.csv</code>):\n\n<code>email@outlook.com|password|refresh_token|client_id</code>\n\n✅ Không cần mở trình duyệt web — hệ thống tự động nhận tất cả và đồng bộ chung với XTMail.',
     importNotifyTitle: '📥 <b>Kết quả Import dữ liệu</b>',
     importNotifyStats:
       '• Thành công: <b>{created}</b>\n• Trùng lặp: <b>{duplicates}</b>\n• Thất bại: <b>{failed}</b>',
     importNotifyReady:
       '\n💡 Gửi bất kỳ địa chỉ email nào vừa import vào cuộc trò chuyện này để đọc thư ngay!',
+    errFileTooLarge:
+      '⚠️ File quá lớn (tối đa 2MB). Vui lòng chia nhỏ file hoặc dán trực tiếp vào chat.',
 
     privateChatOnly:
       '🔒 Để bảo mật hòm thư, vui lòng chỉ sử dụng bot trong cuộc trò chuyện riêng tư (Private Chat).',
-    tokenPasteRejected:
-      '🛡️ <b>Bảo mật:</b> Không dán trực tiếp chuỗi mật khẩu/token vào khung chat Telegram.\nVui lòng xóa tin nhắn vừa gửi và nhấn nút <b>Import dữ liệu</b> để nhập qua giao diện bảo mật.',
     rateLimited: '⏳ Bạn thao tác quá nhanh. Vui lòng thử lại sau {seconds} giây.',
 
     folderInboxTitle: '📥 <b>Inbox</b>',
@@ -65,18 +63,17 @@ export const BOT_STRINGS = {
     langTitle: '🌐 <b>Chọn ngôn ngữ / Select language / Escolha o idioma:</b>',
     langUpdated: '✅ Đã chuyển sang Tiếng Việt.',
 
-    errFetchMail: '⚠️ Không thể tải email lúc này ({reason}).',
-    errMessageExpired: 'Phiên tra cứu đã hết hạn hoặc bạn không còn quyền truy cập tài khoản này.',
+    errFetchMail: '⚠️ Không thể xử lý lúc này ({reason}).',
+    errMessageExpired: 'Phiên tra cứu đã hết hạn hoặc tài khoản không còn tồn tại.',
     refreshedToast: 'Đã làm mới!',
   },
 
   en: {
-    welcomeTitle: '📬 <b>Outlook / Hotmail Mail Bot</b>',
+    welcomeTitle: '📬 <b>XTMail Bot</b>',
     welcomeBody:
-      'Send an <b>email address</b> directly in this chat (e.g. <code>example@outlook.com</code>) to look up and read any mailbox you have access to.\n\n🆔 Your Telegram ID: <code>{uid}</code>',
+      '• Send an <b>email address</b> directly (e.g. <code>example@outlook.com</code>) to look up and read its mailbox.\n• Or <b>paste token lines directly</b> in this chat (1 or multiple <code>email|password|refresh_token|client_id</code> lines, or send a <code>.txt</code> file) to import immediately without opening the web.',
 
     btnImportData: '📥 Import Data',
-    btnOpenImportForm: '🔐 Open Secure Import Form',
     btnInbox: '📥 Inbox',
     btnJunk: '🛡️ Junk Mail',
     btnRefresh: '🔄 Refresh',
@@ -92,23 +89,22 @@ export const BOT_STRINGS = {
     mailboxFoundBody:
       '📧 Email: <code>{email}</code>\n\nChoose a folder below to read emails immediately (no re-login required):',
     mailboxNotFound:
-      '❌ <b>No Data Found</b>\n\nNo accessible mailbox found for <code>{email}</code> for your Telegram ID <code>{uid}</code>.',
+      '❌ <b>No Data Found</b>\n\n<code>{email}</code> has not been imported yet.\n💡 Paste its <code>email|password|refresh_token|client_id</code> line directly into this chat to import right away!',
     invalidInputHint:
-      '💡 Please send a valid <b>email address</b> (e.g. <code>name@outlook.com</code>) to look up a mailbox, or tap <b>Import Data</b> below.',
+      '💡 Send a valid <b>email address</b> (e.g. <code>name@outlook.com</code>) to read mail, or paste <code>email|password|refresh_token|client_id</code> directly in chat to import.',
 
-    importPromptTitle: '📥 <b>Import Account Data</b>',
+    importPromptTitle: '📥 <b>Direct Import in Telegram</b>',
     importPromptBody:
-      'Tap below to open the secure import interface (supports pasting lines or uploading <code>.txt</code> in <code>email|password|refresh_token|client_id</code> format).\n\n🔒 Imported accounts belong exclusively to your Telegram user.',
-    importLocalUrlNote: '\n\n🔗 Import URL:\n{url}',
+      'Paste <b>one or more account lines</b> directly into this chat (or send a <code>.txt</code> / <code>.csv</code> file):\n\n<code>email@outlook.com|password|refresh_token|client_id</code>\n\n✅ No browser needed — all imported accounts are available immediately across Telegram Bot and XTMail Web.',
     importNotifyTitle: '📥 <b>Import Summary</b>',
     importNotifyStats:
       '• Succeeded: <b>{created}</b>\n• Duplicates: <b>{duplicates}</b>\n• Failed: <b>{failed}</b>',
     importNotifyReady:
       '\n💡 Send any imported email address in this chat to start reading emails!',
+    errFileTooLarge:
+      '⚠️ File is too large (max 2MB). Please split the file or paste lines directly.',
 
     privateChatOnly: '🔒 For your privacy, please use this bot in a direct Private Chat.',
-    tokenPasteRejected:
-      '🛡️ <b>Security Notice:</b> Please do not paste raw passwords or tokens directly into chat.\nDelete that message and tap <b>Import Data</b> to use the secure import interface.',
     rateLimited: '⏳ Too many requests. Please wait {seconds}s and try again.',
 
     folderInboxTitle: '📥 <b>Inbox</b>',
@@ -129,18 +125,17 @@ export const BOT_STRINGS = {
     langTitle: '🌐 <b>Select language / Chọn ngôn ngữ / Escolha o idioma:</b>',
     langUpdated: '✅ Language switched to English.',
 
-    errFetchMail: '⚠️ Unable to fetch emails ({reason}).',
-    errMessageExpired: 'This lookup session expired or you no longer have access to this mailbox.',
+    errFetchMail: '⚠️ Unable to process request ({reason}).',
+    errMessageExpired: 'This lookup session expired or the mailbox was removed.',
     refreshedToast: 'Refreshed!',
   },
 
   'pt-BR': {
-    welcomeTitle: '📬 <b>Bot de E-mail Outlook / Hotmail</b>',
+    welcomeTitle: '📬 <b>XTMail Bot</b>',
     welcomeBody:
-      'Envie diretamente o <b>endereço de e-mail</b> neste chat (ex.: <code>exemplo@outlook.com</code>) para consultar e ler rapidamente a caixa autorizada.\n\n🆔 Seu Telegram ID: <code>{uid}</code>',
+      '• Envie diretamente o <b>endereço de e-mail</b> (ex.: <code>exemplo@outlook.com</code>) para abrir e ler a caixa.\n• Ou <b>cole os tokens diretamente</b> neste chat (1 ou várias linhas <code>email|password|refresh_token|client_id</code>, ou envie um arquivo <code>.txt</code>) para importar na hora sem precisar abrir o site.',
 
     btnImportData: '📥 Importar dados',
-    btnOpenImportForm: '🔐 Abrir formulário seguro de Importação',
     btnInbox: '📥 Inbox',
     btnJunk: '🛡️ Junk Mail',
     btnRefresh: '🔄 Atualizar',
@@ -156,23 +151,22 @@ export const BOT_STRINGS = {
     mailboxFoundBody:
       '📧 E-mail: <code>{email}</code>\n\nEscolha uma pasta abaixo para ler os e-mails imediatamente (sem precisar fazer login novamente):',
     mailboxNotFound:
-      '❌ <b>Sem dados</b>\n\nNenhuma conta disponível encontrada para <code>{email}</code> para o seu Telegram ID <code>{uid}</code>.',
+      '❌ <b>Sem dados</b>\n\nO e-mail <code>{email}</code> ainda não foi importado.\n💡 Cole a linha <code>email|password|refresh_token|client_id</code> diretamente neste chat para importar agora!',
     invalidInputHint:
-      '💡 Envie um <b>endereço de e-mail válido</b> (ex.: <code>nome@outlook.com</code>) para consultar a caixa ou toque em <b>Importar dados</b> abaixo.',
+      '💡 Envie um <b>endereço de e-mail</b> (ex.: <code>nome@outlook.com</code>) para ler e-mails, ou cole <code>email|password|refresh_token|client_id</code> diretamente no chat para importar.',
 
-    importPromptTitle: '📥 <b>Importar Dados de Contas</b>',
+    importPromptTitle: '📥 <b>Importação Direta no Telegram</b>',
     importPromptBody:
-      'Toque abaixo para abrir a interface segura de importação (suporta colar linhas ou enviar arquivo <code>.txt</code> no formato <code>email|password|refresh_token|client_id</code>).\n\n🔒 Os dados importados pertencem exclusivamente a você.',
-    importLocalUrlNote: '\n\n🔗 Link de importação:\n{url}',
+      'Cole <b>uma ou mais linhas de conta</b> diretamente neste chat (ou envie um arquivo <code>.txt</code> / <code>.csv</code>):\n\n<code>email@outlook.com|password|refresh_token|client_id</code>\n\n✅ Sem precisar abrir navegador — todas as contas ficam disponíveis imediatamente no Bot e no XTMail Web.',
     importNotifyTitle: '📥 <b>Resultado da Importação</b>',
     importNotifyStats:
       '• Sucesso: <b>{created}</b>\n• Duplicadas: <b>{duplicates}</b>\n• Falhas: <b>{failed}</b>',
     importNotifyReady:
       '\n💡 Envie qualquer endereço de e-mail importado neste chat para ler as mensagens!',
+    errFileTooLarge:
+      '⚠️ Arquivo muito grande (máx. 2MB). Divida o arquivo ou cole as linhas diretamente.',
 
     privateChatOnly: '🔒 Para sua privacidade, use este bot apenas em conversa privada.',
-    tokenPasteRejected:
-      '🛡️ <b>Segurança:</b> Não cole senhas ou tokens diretamente no chat.\nApague a mensagem e use o botão <b>Importar dados</b> abaixo.',
     rateLimited: '⏳ Muitas solicitações. Aguarde {seconds}s e tente novamente.',
 
     folderInboxTitle: '📥 <b>Inbox</b>',
@@ -193,8 +187,8 @@ export const BOT_STRINGS = {
     langTitle: '🌐 <b>Escolha o idioma / Select language / Chọn ngôn ngữ:</b>',
     langUpdated: '✅ Idioma alterado para Português (Brasil).',
 
-    errFetchMail: '⚠️ Não foi possível carregar os e-mails ({reason}).',
-    errMessageExpired: 'Esta sessão expirou ou você não tem mais acesso a esta conta.',
+    errFetchMail: '⚠️ Não foi possível processar ({reason}).',
+    errMessageExpired: 'Esta sessão expirou ou a conta foi removida.',
     refreshedToast: 'Atualizado!',
   },
 };

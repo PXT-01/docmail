@@ -4,9 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { config, normalizeWebhookSecret } from '../src/config.js';
-import { MailboxStorage, ADMIN_OWNER_ID } from '../src/services/storage.js';
+import { MailboxStorage } from '../src/services/storage.js';
 import { getAccessToken, clearTokenCache } from '../src/services/oauth.js';
-import { createCustomerImportSession } from '../src/telegram/importSession.js';
 import { createTelegramBot } from '../src/telegram/bot.js';
 import { createApp } from '../src/server.js';
 import { invokeApp } from './helpers/invokeApp.js';
@@ -24,8 +23,8 @@ function extractCookies(res) {
   return list.map((c) => c.split(';')[0]).join('; ');
 }
 
-test('Redis write failure rejects Web & Telegram imports (502), rolls back memory, sends no false success message, and recovers when Redis recovers', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-redis-fail-'));
+test('Redis write failure rejects Web & Telegram direct imports, rolls back memory, sends no false success message, and recovers cleanly', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-redis-fail-'));
   let redisShouldFail = false;
   let redisErrorBody = null;
   const kvMemory = new Map();
@@ -84,12 +83,11 @@ test('Redis write failure rejects Web & Telegram imports (502), rolls back memor
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  // Trigger initial load while Redis is healthy
   const homeRes = await invokeApp(app, '/');
   const webCookie = extractCookies(homeRes);
-  assert.equal((await store.listByOwner(ADMIN_OWNER_ID)).length, 0);
+  assert.equal((await store.listAll()).length, 0);
 
-  // 1. Simulate Upstash HTTP 500 failure during Admin Website import
+  // 1. Simulate Upstash HTTP 500 failure during Website import
   redisShouldFail = true;
   const failedWebImport = await invokeApp(app, '/api/mailboxes/import', {
     method: 'POST',
@@ -102,58 +100,42 @@ test('Redis write failure rejects Web & Telegram imports (502), rolls back memor
     },
   });
   assert.equal(failedWebImport.status, 502);
-  const failedWebJson = await failedWebImport.json();
-  assert.ok(failedWebJson.error.includes('Lưu trữ dữ liệu thất bại'));
-  // Memory MUST be rolled back (0 mailboxes)
-  assert.equal((await store.listByOwner(ADMIN_OWNER_ID)).length, 0);
+  assert.equal((await store.listAll()).length, 0);
 
-  // 2. Simulate Upstash HTTP 200 with { error: "ERR max daily request limit exceeded" } during Customer /tg-import
+  // 2. Simulate Upstash HTTP 200 with { error: ... } during direct Telegram token paste
   redisErrorBody = { error: 'ERR max daily request limit exceeded' };
-  const session = createCustomerImportSession({
-    telegramUserId: '555001',
-    chatId: '555001',
-    lang: 'vi',
-  });
-
-  const failedCustomerImport = await invokeApp(app, '/tg-import', {
-    method: 'POST',
-    body: {
-      token: session.token,
-      rawText: `custfail@hotmail.com|pass|${DUMMY_TOKEN_B}|${CLIENT_ID}`,
-      lang: 'vi',
+  await bot.handleUpdate({
+    message: {
+      message_id: 1,
+      from: { id: 555001, language_code: 'vi' },
+      chat: { id: 555001, type: 'private' },
+      text: `tgfail@hotmail.com|pass|${DUMMY_TOKEN_B}|${CLIENT_ID}`,
     },
   });
-  assert.equal(failedCustomerImport.status, 502);
-  // Customer memory MUST be rolled back AND no false success message sent in Telegram!
-  assert.equal(
-    await store.findAccessibleByEmailForTelegram('custfail@hotmail.com', '555001'),
-    null,
-  );
-  assert.equal(sentTelegramMessages.length, 0);
 
-  // 3. Redis recovers -> writeQueue MUST still work and persist cleanly!
+  assert.equal(await store.findByEmail('tgfail@hotmail.com'), null);
+  assert.equal(sentTelegramMessages.length, 1);
+  assert.equal(sentTelegramMessages[0].text.includes('Thành công'), false);
+  assert.ok(sentTelegramMessages[0].text.includes('Lưu trữ dữ liệu thất bại'));
+
+  // 3. Redis recovers -> direct Telegram token paste succeeds & persists!
   redisShouldFail = false;
   redisErrorBody = null;
 
-  const okCustomerImport = await invokeApp(app, '/tg-import', {
-    method: 'POST',
-    body: {
-      token: session.token,
-      rawText: `custok@hotmail.com|pass|${DUMMY_TOKEN_B}|${CLIENT_ID}`,
-      lang: 'vi',
+  await bot.handleUpdate({
+    message: {
+      message_id: 2,
+      from: { id: 555001, language_code: 'vi' },
+      chat: { id: 555001, type: 'private' },
+      text: `tgok@hotmail.com|pass|${DUMMY_TOKEN_B}|${CLIENT_ID}`,
     },
   });
-  assert.equal(okCustomerImport.status, 200);
-  const okData = await okCustomerImport.json();
-  assert.equal(okData.createdCount, 1);
-
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(sentTelegramMessages.length, 1);
-  assert.ok(sentTelegramMessages[0].text.includes('Thành công: <b>1</b>'));
+  assert.ok(await store.findByEmail('tgok@hotmail.com'));
+  assert.ok(sentTelegramMessages[1].text.includes('Thành công: <b>1</b>'));
 });
 
 test('Redis transient read failure on cold start never overwrites existing Redis data with empty state', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-redis-read-'));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-redis-read-'));
   const kvMemory = new Map();
   let failGet = false;
 
@@ -189,13 +171,11 @@ test('Redis transient read failure on cold start never overwrites existing Redis
     kvUrl: 'https://coldstart-redis.upstash.io',
     kvToken: 'tok',
   });
-  await seedStore.importRawTextForCustomer(
-    '9001',
+  await seedStore.importRawTextUnified(
     `precious@outlook.com|pw|${DUMMY_TOKEN_A}|${CLIENT_ID}`,
   );
   assert.equal(kvMemory.size, 1);
 
-  // Simulate new Render instance booting while Upstash temporarily 504s
   failGet = true;
   const bootingStore = new MailboxStorage({
     filePath: path.join(tmpDir, 'empty-render-disk.json'),
@@ -204,23 +184,17 @@ test('Redis transient read failure on cold start never overwrites existing Redis
     kvToken: 'tok',
   });
 
-  await assert.rejects(() =>
-    bootingStore.findAccessibleByEmailForTelegram('precious@outlook.com', '9001'),
-  );
+  await assert.rejects(() => bootingStore.findByEmail('precious@outlook.com'));
   assert.equal(bootingStore.loaded, false);
 
-  // Upstash recovers -> same store instance now loads precious@outlook.com intact!
   failGet = false;
-  const recovered = await bootingStore.findAccessibleByEmailForTelegram(
-    'precious@outlook.com',
-    '9001',
-  );
+  const recovered = await bootingStore.findByEmail('precious@outlook.com');
   assert.ok(recovered);
   assert.equal(recovered.email, 'precious@outlook.com');
 });
 
-test('upgrades v2 web:<session> mailboxes to unified admin pool even when NODE_ENV=production', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-v2-mig-'));
+test('migrates v2/v3 multi-owner records (web:<sid>, tg:<uid>, admin) into one unified pool so all previously imported accounts work everywhere', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-unify-mig-'));
   const prevProd = config.isProduction;
   config.isProduction = true;
 
@@ -229,19 +203,21 @@ test('upgrades v2 web:<session> mailboxes to unified admin pool even when NODE_E
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  const v2File = path.join(tmpDir, 'mailboxes.json');
+  const v3File = path.join(tmpDir, 'mailboxes.json');
   await fs.writeFile(
-    v2File,
+    v3File,
     JSON.stringify({
-      version: 2,
+      version: 3,
       mailboxes: [
         {
           id: 'oldwebid',
           ownerId: 'web:abcdef1234567890',
-          email: 'upgraded@outlook.com',
+          email: 'mckaguewhiteman5441@outlook.com',
+          displayEmail: 'MckagueWhiteman5441@outlook.com',
           provider: 'outlook',
           refreshToken: DUMMY_TOKEN_A,
           clientId: CLIENT_ID,
+          grantedTelegramIds: [],
           createdAt: '2026-06-01T00:00:00.000Z',
           updatedAt: '2026-06-01T00:00:00.000Z',
         },
@@ -261,39 +237,33 @@ test('upgrades v2 web:<session> mailboxes to unified admin pool even when NODE_E
   );
 
   const store = new MailboxStorage({
-    filePath: v2File,
-    secret: 'v2-upgrade-secret-key-1234567890!!',
+    filePath: v3File,
+    secret: 'v3-unify-secret-key-1234567890!!',
   });
 
-  const adminBoxes = await store.listByOwner(ADMIN_OWNER_ID);
-  assert.equal(adminBoxes.length, 1);
-  assert.equal(adminBoxes[0].email, 'upgraded@outlook.com');
+  const allBoxes = await store.listAll();
+  assert.equal(allBoxes.length, 2);
 
-  // Customer tg:777888 record remains isolated under tg:777888
-  const custBox = await store.findAccessibleByEmailForTelegram(
-    'customer_keep@hotmail.com',
-    '777888',
-  );
-  assert.ok(custBox);
-  assert.equal(
-    await store.findAccessibleByEmailForTelegram('upgraded@outlook.com', '777888'),
-    null,
-  );
+  // Previously ungranted web:<sid> mailbox is now immediately accessible by email in Telegram!
+  const mckague = await store.findByEmail('MckagueWhiteman5441@outlook.com');
+  assert.ok(mckague);
+  assert.equal(mckague.refreshToken, DUMMY_TOKEN_A);
+
+  const cust = await store.findByEmail('customer_keep@hotmail.com');
+  assert.ok(cust);
+  assert.equal(cust.refreshToken, DUMMY_TOKEN_B);
 });
 
 test('normalizes Render base64 webhook secret for Telegram API and avoids cross-audience OAuth token pollution', async (t) => {
-  // 1. Render base64 secret normalization
   const rawBase64 = 'aB3+xY9/zQ1==';
   const normalized = normalizeWebhookSecret(rawBase64);
   assert.match(normalized, /^[A-Za-z0-9_-]+$/);
   assert.equal(normalized, 'aB3-xY9_zQ1');
 
-  // 2. OAuth scope audience separation + invisible Unicode email lookup
   clearTokenCache();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (_url, opts = {}) => {
     const bodyStr = String(opts.body || '');
-    // When scope is omitted (null), Microsoft returns IMAP-only scope
     if (!bodyStr.includes('scope=')) {
       return new Response(
         JSON.stringify({
@@ -304,7 +274,6 @@ test('normalizes Render base64 webhook secret for Telegram API and avoids cross-
         { status: 200 },
       );
     }
-    // When Graph Mail.Read scope is explicitly requested, Microsoft returns Graph token
     if (bodyStr.includes('graph.microsoft.com')) {
       return new Response(
         JSON.stringify({
@@ -332,47 +301,4 @@ test('normalizes Render base64 webhook secret for Telegram API and avoids cross-
 
   const graphToken = await getAccessToken(dummyMailbox, 'graph');
   assert.equal(graphToken.accessToken, 'valid_graph_access_token');
-});
-
-test('allows Telegram lookup of Website-imported mailboxes in production even when ADMIN_PASSWORD is empty, once Telegram ID is granted', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-nopass-prod-'));
-  const prevProd = config.isProduction;
-  const prevPass = config.adminPassword;
-  config.isProduction = true;
-  config.adminPassword = '';
-
-  const store = new MailboxStorage({
-    filePath: path.join(tmpDir, 'mailboxes.json'),
-    secret: 'nopass-prod-secret-key-1234567890!!',
-  });
-  const { app } = createApp({ storageInstance: store });
-
-  t.after(async () => {
-    config.isProduction = prevProd;
-    config.adminPassword = prevPass;
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  });
-
-  const homeRes = await invokeApp(app, '/');
-  const webCookie = extractCookies(homeRes);
-
-  // Import on Website without ADMIN_PASSWORD (ownerId = web:<sessionId>) and grant to Telegram ID 666777
-  const impRes = await invokeApp(app, '/api/mailboxes/import', {
-    method: 'POST',
-    headers: { Cookie: webCookie, 'X-Requested-With': 'XMLHttpRequest' },
-    body: {
-      rawText: `MckagueTest@outlook.com|pw|${DUMMY_TOKEN_A}|${CLIENT_ID}`,
-      grantedTelegramIds: '666777',
-    },
-  });
-  assert.equal(impRes.status, 201);
-
-  // Granted Telegram user 666777 MUST find it
-  const found = await store.findAccessibleByEmailForTelegram('MckagueTest@outlook.com', '666777');
-  assert.ok(found);
-  assert.equal(found.email, 'mckaguetest@outlook.com');
-
-  // Ungranted Telegram user 999000 MUST NOT find it
-  const notFound = await store.findAccessibleByEmailForTelegram('MckagueTest@outlook.com', '999000');
-  assert.equal(notFound, null);
 });

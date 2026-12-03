@@ -6,9 +6,9 @@ export const LANGUAGES = [
 
 export const TRANSLATIONS = {
   vi: {
-    appTitle: 'Hòm Thư Token',
-    brandName: 'MailBox',
-    brandSub: 'Outlook · Hotmail',
+    appTitle: 'XTMail',
+    brandName: 'XTMail',
+    brandSub: 'Webmail',
     btnImportAccount: 'Import tài khoản',
     btnClose: 'Đóng',
     btnCopyEmail: 'Copy email',
@@ -26,12 +26,12 @@ export const TRANSLATIONS = {
     themeToLight: 'Trắng',
     themeTitle: 'Chuyển giao diện Trắng / Đen',
 
-    importTitle: 'Import dữ liệu tài khoản Outlook / Hotmail',
+    importTitle: 'Import dữ liệu tài khoản vào XTMail',
     importSubtitle:
-      'Dán 1 hoặc nhiều dòng theo định dạng email|password|refresh_token|client_id. Tài khoản cũ vẫn được giữ nguyên để bạn chuyển đổi 1 chạm.',
+      'Dán 1 hoặc nhiều dòng theo định dạng email|password|refresh_token|client_id. Mọi tài khoản import đều tự động đồng bộ chung với Telegram Bot.',
     importPlaceholder:
       'Dán token vào đây (mỗi tài khoản 1 dòng), ví dụ:\nJacquesLucetta369@outlook.com|password|M.C504_...REFRESH_TOKEN|9e5f94bc-e8a4-4e73-b8be-63364c29d753',
-    importHintKeepOld: 'Lưu tự động trên máy · Tạo đường dẫn /:email · Giữ nguyên tài khoản cũ',
+    importHintKeepOld: 'Đồng bộ tự động Web & Telegram Bot · Tạo đường dẫn /:email · Giữ nguyên tài khoản cũ',
 
     tabAll: 'Tất cả',
     tabInbox: 'Hộp thư đến',
@@ -106,23 +106,16 @@ export const TRANSLATIONS = {
     toastClearedAll: 'Đã xóa toàn bộ tài khoản khỏi danh sách.',
     tooltipCopyDirectLink: 'Copy đường dẫn trực tiếp vào hòm thư này',
     tooltipDeleteAccount: 'Xóa tài khoản này',
-    tooltipGrantTelegram: 'Gán quyền đọc cho Telegram User ID',
-    importTgIdsPlaceholder: 'Gán sẵn Telegram User ID khách hàng (tùy chọn, VD: 123456789, 987654321)',
-    permModalTitle: 'Phân quyền Telegram Bot',
-    permModalDesc: 'Nhập các Telegram User ID được phép gửi email này vào Bot để đọc thư (ngăn cách bởi dấu phẩy hoặc xuống dòng):',
-    permModalPlaceholder: 'Ví dụ: 556677889, 112233445',
-    permModalSave: 'Lưu phân quyền',
-    permSavedToast: 'Đã cập nhật quyền Telegram cho {email}.',
     adminLoginTitle: 'Đăng nhập Quản trị (Admin)',
-    adminLoginDesc: 'Nhập mật khẩu Admin (ADMIN_PASSWORD) để quản lý danh sách hòm thư và phân quyền Telegram.',
+    adminLoginDesc: 'Nhập mật khẩu Admin (ADMIN_PASSWORD) để mở khóa danh sách hòm thư trên XTMail.',
     adminLoginPlaceholder: 'Mật khẩu Admin...',
     adminLoginBtn: 'Mở khóa',
   },
 
   en: {
-    appTitle: 'Token Webmail',
-    brandName: 'MailBox',
-    brandSub: 'Outlook · Hotmail',
+    appTitle: 'XTMail',
+    brandName: 'XTMail',
+    brandSub: 'Webmail',
     btnImportAccount: 'Import Account',
     btnClose: 'Close',
     btnCopyEmail: 'Copy email',
@@ -140,12 +133,12 @@ export const TRANSLATIONS = {
     themeToLight: 'Light',
     themeTitle: 'Toggle Black / White theme',
 
-    importTitle: 'Import Outlook / Hotmail Token Accounts',
+    importTitle: 'Import Token Accounts to XTMail',
     importSubtitle:
-      'Paste one or more lines in email|password|refresh_token|client_id format. Previously saved accounts are kept so you can switch with one click.',
+      'Paste one or more lines in email|password|refresh_token|client_id format. All imported accounts sync automatically with the Telegram Bot.',
     importPlaceholder:
       'Paste token lines here (one account per line), e.g.:\nJacquesLucetta369@outlook.com|password|M.C504_...REFRESH_TOKEN|9e5f94bc-e8a4-4e73-b8be-63364c29d753',
-    importHintKeepOld: 'Saved locally · Direct /:email URL · Keeps existing accounts',
+    importHintKeepOld: 'Auto-synced across Web & Telegram Bot · Direct /:email URL · Keeps existing accounts',
 
     tabAll: 'All Mail',
     tabInbox: 'Inbox',
@@ -220,23 +213,16 @@ export const TRANSLATIONS = {
     toastClearedAll: 'Cleared all saved accounts.',
     tooltipCopyDirectLink: 'Copy direct URL for this mailbox',
     tooltipDeleteAccount: 'Remove this account',
-    tooltipGrantTelegram: 'Assign Telegram User ID read access',
-    importTgIdsPlaceholder: 'Assign customer Telegram User IDs on import (optional, e.g. 123456789, 987654321)',
-    permModalTitle: 'Telegram Bot Access',
-    permModalDesc: 'Enter Telegram User IDs allowed to look up and read this email in the Bot (comma or newline separated):',
-    permModalPlaceholder: 'e.g. 556677889, 112233445',
-    permModalSave: 'Save permissions',
-    permSavedToast: 'Updated Telegram access for {email}.',
     adminLoginTitle: 'Admin Sign In',
-    adminLoginDesc: 'Enter ADMIN_PASSWORD to manage mailboxes and Telegram permissions.',
+    adminLoginDesc: 'Enter ADMIN_PASSWORD to unlock mailboxes on XTMail.',
     adminLoginPlaceholder: 'Admin password...',
     adminLoginBtn: 'Unlock',
   },
 
   'pt-BR': {
-    appTitle: 'Webmail por Token',
-    brandName: 'MailBox',
-    brandSub: 'Outlook · Hotmail',
+    appTitle: 'XTMail',
+    brandName: 'XTMail',
+    brandSub: 'Webmail',
     btnImportAccount: 'Importar conta',
     btnClose: 'Fechar',
     btnCopyEmail: 'Copiar e-mail',
@@ -254,12 +240,12 @@ export const TRANSLATIONS = {
     themeToLight: 'Claro',
     themeTitle: 'Alternar tema Claro / Escuro',
 
-    importTitle: 'Importar contas Outlook / Hotmail por Token',
+    importTitle: 'Importar contas no XTMail',
     importSubtitle:
-      'Cole uma ou mais linhas no formato email|password|refresh_token|client_id. As contas anteriores são mantidas para trocar com 1 clique.',
+      'Cole uma ou mais linhas no formato email|password|refresh_token|client_id. Todas as contas importadas são sincronizadas com o Bot do Telegram.',
     importPlaceholder:
       'Cole as linhas de token aqui (uma conta por linha), ex.:\nJacquesLucetta369@outlook.com|password|M.C504_...REFRESH_TOKEN|9e5f94bc-e8a4-4e73-b8be-63364c29d753',
-    importHintKeepOld: 'Salvo no dispositivo · Link direto /:email · Mantém contas antigas',
+    importHintKeepOld: 'Sincronizado entre Web e Bot Telegram · Link direto /:email · Mantém contas antigas',
 
     tabAll: 'Todos',
     tabInbox: 'Entrada',
@@ -334,15 +320,8 @@ export const TRANSLATIONS = {
     toastClearedAll: 'Todas as contas salvas foram removidas.',
     tooltipCopyDirectLink: 'Copiar link direto desta caixa',
     tooltipDeleteAccount: 'Remover esta conta',
-    tooltipGrantTelegram: 'Atribuir permissão ao Telegram User ID',
-    importTgIdsPlaceholder: 'Atribuir Telegram User IDs do cliente ao importar (opcional, ex.: 123456789)',
-    permModalTitle: 'Permissão no Bot do Telegram',
-    permModalDesc: 'Informe os Telegram User IDs autorizados a consultar e ler este e-mail no Bot (separados por vírgula):',
-    permModalPlaceholder: 'Ex.: 556677889, 112233445',
-    permModalSave: 'Salvar permissões',
-    permSavedToast: 'Permissões do Telegram atualizadas para {email}.',
     adminLoginTitle: 'Acesso Admin',
-    adminLoginDesc: 'Digite a senha de Admin (ADMIN_PASSWORD) para gerenciar caixas e permissões.',
+    adminLoginDesc: 'Digite a senha de Admin (ADMIN_PASSWORD) para desbloquear as caixas no XTMail.',
     adminLoginPlaceholder: 'Senha Admin...',
     adminLoginBtn: 'Desbloquear',
   },

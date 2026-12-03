@@ -8,10 +8,10 @@ import { logger, redactSensitive } from '../utils/logger.js';
 
 const UI_STRINGS = {
   vi: {
-    pageTitle: 'Import Dữ Liệu Hòm Thư Bảo Mật',
+    pageTitle: 'XTMail — Import Dữ Liệu Hòm Thư',
     subTitle:
-      'Dữ liệu bạn nhập được mã hóa AES-256-GCM và chỉ thuộc phạm vi tài khoản Telegram của riêng bạn.',
-    scopeBadge: 'Telegram ID: {uid}',
+      'Dữ liệu bạn nhập được mã hóa AES-256-GCM và đồng bộ trực tiếp giữa Telegram Bot và Website XTMail.',
+    scopeBadge: 'XTMail Sync',
     uploadBtn: 'Chọn file .txt / .csv',
     placeholder:
       'Dán mỗi tài khoản trên 1 dòng, ví dụ:\nemail@outlook.com|password|M.C504_...REFRESH_TOKEN|9e5f94bc-e8a4-4e73-b8be-63364c29d753',
@@ -27,10 +27,10 @@ const UI_STRINGS = {
     invalidLinkTitle: 'Liên kết không hợp lệ hoặc đã hết hạn',
   },
   en: {
-    pageTitle: 'Secure Mailbox Data Import',
+    pageTitle: 'XTMail — Mailbox Data Import',
     subTitle:
-      'Your credentials are encrypted with AES-256-GCM and restricted exclusively to your Telegram account.',
-    scopeBadge: 'Telegram ID: {uid}',
+      'Your credentials are encrypted with AES-256-GCM and synced across Telegram Bot and XTMail Web.',
+    scopeBadge: 'XTMail Sync',
     uploadBtn: 'Upload .txt / .csv',
     placeholder:
       'Paste one account per line, e.g.:\nemail@outlook.com|password|M.C504_...REFRESH_TOKEN|9e5f94bc-e8a4-4e73-b8be-63364c29d753',
@@ -46,10 +46,10 @@ const UI_STRINGS = {
     invalidLinkTitle: 'Invalid or Expired Import Link',
   },
   'pt-BR': {
-    pageTitle: 'Importação Segura de Contas',
+    pageTitle: 'XTMail — Importação de Contas',
     subTitle:
-      'Seus dados são criptografados com AES-256-GCM e pertencem exclusivamente ao seu Telegram.',
-    scopeBadge: 'Telegram ID: {uid}',
+      'Seus dados são criptografados com AES-256-GCM e sincronizados entre o Bot do Telegram e o XTMail Web.',
+    scopeBadge: 'XTMail Sync',
     uploadBtn: 'Enviar .txt / .csv',
     placeholder:
       'Cole uma conta por linha, ex.:\nemail@outlook.com|password|M.C504_...REFRESH_TOKEN|9e5f94bc-e8a4-4e73-b8be-63364c29d753',
@@ -111,7 +111,7 @@ function renderImportPage({ token, telegramUserId, initialLang = 'vi', errorMess
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Import Mailbox — Telegram</title>
+  <title>XTMail — Import</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -446,9 +446,9 @@ export function createTelegramImportRouter({
         return res.status(400).json({ error: 'Vui lòng dán ít nhất 1 dòng dữ liệu tài khoản.' });
       }
 
-      // Clear cached access tokens for any updated emails of this customer
+      // Clear cached access tokens for any updated emails
       for (const email of [...summary.createdEmails, ...summary.duplicateEmails]) {
-        clearTokenCache(generateMailboxId(`tg:${session.telegramUserId}`, email));
+        clearTokenCache(generateMailboxId(email));
       }
 
       if (typeof onCustomerImported === 'function') {

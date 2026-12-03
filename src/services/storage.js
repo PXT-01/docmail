@@ -8,50 +8,16 @@ import { logger } from '../utils/logger.js';
 
 const KV_STORE_KEY = 'outlook_mail_reader_unified_store_v3';
 const KV_TIMEOUT_MS = 12_000;
-export const ADMIN_OWNER_ID = 'admin';
+export const UNIFIED_OWNER_ID = 'shared';
+// Keep alias for backward-compatible imports
+export const ADMIN_OWNER_ID = UNIFIED_OWNER_ID;
 
-export function normalizeTelegramIdList(input) {
-  if (!input) return [];
-  const rawArr = Array.isArray(input)
-    ? input
-    : String(input).split(/[,;\s]+/);
-
-  const seen = new Set();
-  for (const item of rawArr) {
-    const clean = String(item || '').trim().replace(/^@/, '');
-    if (/^\d{4,20}$/.test(clean)) {
-      seen.add(clean);
-    }
-  }
-  return Array.from(seen);
-}
-
-export function generateMailboxId(ownerId, email) {
+export function generateMailboxId(email) {
   return crypto
     .createHash('sha256')
-    .update(`${ownerId}:${String(email).toLowerCase()}`)
+    .update(String(email || '').trim().toLowerCase())
     .digest('hex')
     .slice(0, 20);
-}
-
-function assertOwnerId(ownerId) {
-  if (!ownerId || typeof ownerId !== 'string') {
-    const err = new Error('Thiếu thông tin định danh người dùng (ownerId).');
-    err.status = 401;
-    throw err;
-  }
-}
-
-function normalizeStoredOwnerId(rawOwnerId, storeVersion = 3) {
-  if (!rawOwnerId || rawOwnerId === 'legacy:unclaimed') {
-    return ADMIN_OWNER_ID;
-  }
-  const str = String(rawOwnerId);
-  // Preserve all pre-v3 Website session accounts under unified 'admin' owner even when upgrading in production
-  if (storeVersion < 3 && str.startsWith('web:')) {
-    return ADMIN_OWNER_ID;
-  }
-  return str;
 }
 
 async function fetchKvCommand(kvUrl, kvToken, commandArray) {
@@ -77,7 +43,6 @@ async function fetchKvCommand(kvUrl, kvToken, commandArray) {
         const detail = data?.error || `HTTP ${res.status}`;
         const httpErr = new Error(`Upstash Redis lỗi (${detail})`);
         httpErr.status = res.status;
-        // Do not retry 401/403 credential errors
         if (res.status === 401 || res.status === 403) {
           throw httpErr;
         }
@@ -133,17 +98,13 @@ class MailboxStorage {
   }
 
   async readRawStore() {
-    // 1. When Upstash Redis KV is configured, it is the primary source of truth.
-    // Never silently ignore a KV read error (otherwise an empty state could later overwrite Redis!).
     if (this.hasRemoteKv()) {
       const data = await fetchKvCommand(this.kvUrl, this.kvToken, ['GET', KV_STORE_KEY]);
       if (typeof data.result === 'string' && data.result.trim()) {
         return { parsed: JSON.parse(data.result), fromKv: true };
       }
-      // data.result === null -> Redis key is genuinely uninitialized; check local disk once to migrate existing data up to Redis
     }
 
-    // 2. Local persistent file (or OS temp fallback)
     for (const candidate of [this.filePath, this.fallbackFilePath]) {
       try {
         const raw = await fs.readFile(candidate, 'utf8');
@@ -160,7 +121,6 @@ class MailboxStorage {
   }
 
   async writeRawStore(payloadStr) {
-    // 1. If Upstash Redis is configured, write MUST succeed and return "OK", otherwise throw!
     if (this.hasRemoteKv()) {
       const data = await fetchKvCommand(this.kvUrl, this.kvToken, [
         'SET',
@@ -172,7 +132,6 @@ class MailboxStorage {
       }
     }
 
-    // 2. Best-effort local disk cache / primary local file storage
     let wroteLocal = false;
     let lastLocalErr = null;
     for (const targetPath of [this.filePath, this.fallbackFilePath]) {
@@ -207,24 +166,17 @@ class MailboxStorage {
         let migrated = false;
 
         if (parsed && typeof parsed === 'object') {
-          const storeVersion = Number(parsed.version || 1);
           const list = Array.isArray(parsed.mailboxes) ? parsed.mailboxes : [];
 
           for (const item of list) {
             try {
-              const rawOwner = item.ownerId;
-              const ownerId = normalizeStoredOwnerId(rawOwner, storeVersion);
-              if (ownerId !== rawOwner) {
-                migrated = true;
-              }
-
-              const cleanEmail = String(item.email || '').toLowerCase();
+              const cleanEmail = String(item.email || '').trim().toLowerCase();
               if (!cleanEmail) continue;
 
-              const id =
-                ownerId === rawOwner && item.id
-                  ? item.id
-                  : generateMailboxId(ownerId, cleanEmail);
+              const id = generateMailboxId(cleanEmail);
+              if (item.id !== id || item.ownerId !== UNIFIED_OWNER_ID) {
+                migrated = true;
+              }
 
               const plainRefresh = decryptSecret(item.refreshToken, this.secret);
               const plainPass = decryptSecret(item.password, this.secret);
@@ -237,10 +189,9 @@ class MailboxStorage {
               this.mailboxes.set(id, {
                 ...item,
                 id,
-                ownerId,
+                ownerId: UNIFIED_OWNER_ID,
                 email: cleanEmail,
                 displayEmail: item.displayEmail || item.email || cleanEmail,
-                grantedTelegramIds: normalizeTelegramIdList(item.grantedTelegramIds),
                 refreshToken: plainRefresh,
                 password: plainPass,
               });
@@ -258,7 +209,6 @@ class MailboxStorage {
 
         this.loaded = true;
 
-        // Sync local disk data up to Redis if Redis was initially empty, or if legacy records were migrated
         if (migrated || (this.hasRemoteKv() && !fromKv && this.mailboxes.size > 0)) {
           await this.persist().catch((err) => {
             logger.error('[storage] Initial migration persist warning:', err);
@@ -276,7 +226,7 @@ class MailboxStorage {
     const runWrite = async () => {
       const serialized = Array.from(this.mailboxes.values()).map((mb) => ({
         ...mb,
-        grantedTelegramIds: normalizeTelegramIdList(mb.grantedTelegramIds),
+        ownerId: UNIFIED_OWNER_ID,
         refreshToken: encryptSecret(mb.refreshToken, this.secret),
         password: encryptSecret(mb.password, this.secret),
       }));
@@ -284,7 +234,7 @@ class MailboxStorage {
       const prefsObj = Object.fromEntries(this.telegramPrefs.entries());
       const payload = JSON.stringify(
         {
-          version: 3,
+          version: 4,
           updatedAt: new Date().toISOString(),
           mailboxes: serialized,
           telegramPrefs: prefsObj,
@@ -297,8 +247,6 @@ class MailboxStorage {
     };
 
     const nextOp = this.writeQueue.then(runWrite, runWrite);
-    // Prevent a failed write from permanently poisoning future writes in the queue,
-    // while still propagating the rejection to the current caller!
     this.writeQueue = nextOp.catch(() => {});
     return nextOp;
   }
@@ -334,7 +282,6 @@ class MailboxStorage {
       tokenPreview: mb.refreshToken
         ? `${mb.refreshToken.slice(0, 8)}...${mb.refreshToken.slice(-4)}`
         : '',
-      grantedTelegramIds: normalizeTelegramIdList(mb.grantedTelegramIds),
       status: mb.status || 'untested',
       protocol: mb.protocol || null,
       lastError: mb.lastError || null,
@@ -345,115 +292,94 @@ class MailboxStorage {
     };
   }
 
-  async listByOwner(ownerId) {
-    assertOwnerId(ownerId);
+  async listAll() {
     await this.ensureLoaded();
     return Array.from(this.mailboxes.values())
-      .filter((mb) => mb.ownerId === ownerId)
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
       .map((mb) => this.sanitize(mb));
   }
 
-  async getRawListByOwner(ownerId) {
-    assertOwnerId(ownerId);
+  async listByOwner() {
+    return this.listAll();
+  }
+
+  async getRawListByOwner() {
     await this.ensureLoaded();
-    return Array.from(this.mailboxes.values())
-      .filter((mb) => mb.ownerId === ownerId)
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt),
-      );
+    return Array.from(this.mailboxes.values());
   }
 
-  async getByIdForOwner(id, ownerId) {
-    assertOwnerId(ownerId);
-    await this.ensureLoaded();
-    const mb = this.mailboxes.get(id);
-    if (!mb || mb.ownerId !== ownerId) {
-      return null;
-    }
-    return mb;
-  }
-
-  canTelegramUserAccess(mb, telegramUserId) {
-    if (!mb || !mb.refreshToken || !telegramUserId) return false;
-    const uid = String(telegramUserId).trim();
-    if (!uid) return false;
-
-    if (mb.ownerId === `tg:${uid}`) {
-      return true;
-    }
-
-    const isWebOrAdminOwned =
-      mb.ownerId === ADMIN_OWNER_ID ||
-      (typeof mb.ownerId === 'string' && mb.ownerId.startsWith('web:'));
-
-    if (isWebOrAdminOwned) {
-      if (Array.isArray(mb.grantedTelegramIds) && mb.grantedTelegramIds.includes(uid)) {
-        return true;
-      }
-      if (config.adminTelegramIds.includes(uid)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  async findAccessibleByEmailForTelegram(email, telegramUserId) {
+  async saveOfficialOAuthMailbox(
+    _ownerId,
+    { email, displayEmail, refreshToken, clientId, protocol = 'graph' },
+  ) {
     await this.ensureLoaded();
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const uid = String(telegramUserId || '').trim();
-    if (!cleanEmail || !uid) return null;
+    const id = generateMailboxId(cleanEmail);
+    const now = new Date().toISOString();
 
-    const selfId = generateMailboxId(`tg:${uid}`, cleanEmail);
-    const selfBox = this.mailboxes.get(selfId);
-    if (selfBox && this.canTelegramUserAccess(selfBox, uid)) {
-      return selfBox;
-    }
+    return this.persistWithRollback(() => {
+      const existing = this.mailboxes.get(id);
+      const record = {
+        id,
+        ownerId: UNIFIED_OWNER_ID,
+        email: cleanEmail,
+        displayEmail: displayEmail || cleanEmail,
+        provider: detectProvider(cleanEmail),
+        password: existing?.password || '',
+        refreshToken,
+        clientId,
+        authType: 'ms_oauth',
+        recoveryEmail: existing?.recoveryEmail || '',
+        status: 'live',
+        protocol,
+        lastError: null,
+        lastCheckedAt: now,
+        unreadCount: existing?.unreadCount ?? null,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      this.mailboxes.set(id, record);
+      return record;
+    });
+  }
 
-    const adminId = generateMailboxId(ADMIN_OWNER_ID, cleanEmail);
-    const adminBox = this.mailboxes.get(adminId);
-    if (adminBox && this.canTelegramUserAccess(adminBox, uid)) {
-      return adminBox;
+  async getById(id) {
+    await this.ensureLoaded();
+    return this.mailboxes.get(id) || null;
+  }
+
+  async getByIdForOwner(id) {
+    return this.getById(id);
+  }
+
+  async getByIdForTelegram(id) {
+    return this.getById(id);
+  }
+
+  async findByEmail(email) {
+    await this.ensureLoaded();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+
+    const direct = this.mailboxes.get(generateMailboxId(cleanEmail));
+    if (direct && direct.refreshToken) {
+      return direct;
     }
 
     for (const mb of this.mailboxes.values()) {
-      if (mb.email.toLowerCase() === cleanEmail && this.canTelegramUserAccess(mb, uid)) {
+      if (mb.email.toLowerCase() === cleanEmail && mb.refreshToken) {
         return mb;
       }
     }
-
     return null;
   }
 
-  async getByIdForTelegram(id, telegramUserId) {
-    await this.ensureLoaded();
-    const mb = this.mailboxes.get(id);
-    if (!mb || !this.canTelegramUserAccess(mb, telegramUserId)) {
-      return null;
-    }
-    return mb;
+  async getByEmailForOwner(email) {
+    return this.findByEmail(email);
   }
 
-  async setTelegramPermissions(id, ownerId, telegramUserIds) {
-    assertOwnerId(ownerId);
-    await this.ensureLoaded();
-    const existing = this.mailboxes.get(id);
-    if (!existing || existing.ownerId !== ownerId) {
-      return null;
-    }
-
-    const normalized = normalizeTelegramIdList(telegramUserIds);
-    return this.persistWithRollback(() => {
-      const next = {
-        ...existing,
-        grantedTelegramIds: normalized,
-        updatedAt: new Date().toISOString(),
-      };
-      this.mailboxes.set(id, next);
-      return this.sanitize(next);
-    });
+  async findAccessibleByEmailForTelegram(email) {
+    return this.findByEmail(email);
   }
 
   async updateInternal(id, patch) {
@@ -461,13 +387,7 @@ class MailboxStorage {
     const existing = this.mailboxes.get(id);
     if (!existing) return null;
 
-    const {
-      ownerId: _ignoreOwner,
-      id: _ignoreId,
-      grantedTelegramIds: _ignoreGrants,
-      ...safePatch
-    } = patch || {};
-
+    const { id: _ignoreId, ownerId: _ignoreOwner, ...safePatch } = patch || {};
     const next = {
       ...existing,
       ...safePatch,
@@ -480,31 +400,9 @@ class MailboxStorage {
     return this.sanitize(next);
   }
 
-  async getByEmailForOwner(email, ownerId) {
-    assertOwnerId(ownerId);
-    await this.ensureLoaded();
-    const clean = String(email || '').trim().toLowerCase();
-    if (!clean) return null;
-
-    const expectedId = generateMailboxId(ownerId, clean);
-    const direct = this.mailboxes.get(expectedId);
-    if (direct && direct.ownerId === ownerId) {
-      return direct;
-    }
-
-    for (const mb of this.mailboxes.values()) {
-      if (mb.ownerId === ownerId && mb.email.toLowerCase() === clean) {
-        return mb;
-      }
-    }
-    return null;
-  }
-
-  async upsertManyForOwner(ownerId, accounts, { grantedTelegramIds } = {}) {
-    assertOwnerId(ownerId);
+  async upsertMany(accounts) {
     await this.ensureLoaded();
     const now = new Date().toISOString();
-    const extraGrants = normalizeTelegramIdList(grantedTelegramIds);
 
     return this.persistWithRollback(() => {
       let created = 0;
@@ -513,17 +411,13 @@ class MailboxStorage {
 
       for (const acc of accounts) {
         const cleanEmail = acc.email.toLowerCase();
-        const id = generateMailboxId(ownerId, cleanEmail);
+        const id = generateMailboxId(cleanEmail);
         const existing = this.mailboxes.get(id);
 
-        if (existing && existing.ownerId === ownerId) {
-          const mergedGrants = normalizeTelegramIdList([
-            ...(existing.grantedTelegramIds || []),
-            ...extraGrants,
-          ]);
+        if (existing) {
           const next = {
             ...existing,
-            ownerId,
+            ownerId: UNIFIED_OWNER_ID,
             email: cleanEmail,
             displayEmail: acc.displayEmail || existing.displayEmail || cleanEmail,
             provider: acc.provider || detectProvider(cleanEmail),
@@ -532,7 +426,6 @@ class MailboxStorage {
             clientId: acc.clientId || existing.clientId,
             authType: acc.authType || existing.authType || 'token_import',
             recoveryEmail: acc.recoveryEmail || existing.recoveryEmail || '',
-            grantedTelegramIds: mergedGrants,
             status: 'untested',
             lastError: null,
             updatedAt: now,
@@ -543,7 +436,7 @@ class MailboxStorage {
         } else {
           const next = {
             id,
-            ownerId,
+            ownerId: UNIFIED_OWNER_ID,
             email: cleanEmail,
             displayEmail: acc.displayEmail || cleanEmail,
             provider: acc.provider || detectProvider(cleanEmail),
@@ -552,7 +445,6 @@ class MailboxStorage {
             clientId: acc.clientId,
             authType: acc.authType || 'token_import',
             recoveryEmail: acc.recoveryEmail || '',
-            grantedTelegramIds: extraGrants,
             status: 'untested',
             protocol: acc.protocol || null,
             lastError: null,
@@ -571,12 +463,16 @@ class MailboxStorage {
     });
   }
 
-  async importRawTextForCustomer(telegramUserId, rawText) {
-    const uid = String(telegramUserId || '').trim();
-    if (!uid) {
-      throw new Error('Thiếu Telegram User ID.');
-    }
-    const ownerId = `tg:${uid}`;
+  async upsertManyForOwner(_ownerId, accounts) {
+    return this.upsertMany(accounts);
+  }
+
+  /**
+   * Import raw multiline text directly into the unified mailbox pool
+   * (used by Telegram direct paste/file import AND /tg-import),
+   * reporting exact created, duplicate, and failed counts.
+   */
+  async importRawTextUnified(rawText) {
     await this.ensureLoaded();
 
     const lines = String(rawText || '').split(/\r?\n/);
@@ -607,16 +503,17 @@ class MailboxStorage {
 
       const acc = parsed.account;
       const cleanEmail = acc.email.toLowerCase();
-      const id = generateMailboxId(ownerId, cleanEmail);
+      const id = generateMailboxId(cleanEmail);
 
       if (seenInBatch.has(cleanEmail) || this.mailboxes.has(id)) {
         duplicateEmails.push(acc.displayEmail || cleanEmail);
         seenInBatch.add(cleanEmail);
 
         const existing = this.mailboxes.get(id);
-        if (existing && existing.ownerId === ownerId && acc.refreshToken !== existing.refreshToken) {
+        if (existing && acc.refreshToken !== existing.refreshToken) {
           this.mailboxes.set(id, {
             ...existing,
+            ownerId: UNIFIED_OWNER_ID,
             refreshToken: acc.refreshToken,
             clientId: acc.clientId || existing.clientId,
             password: acc.password || existing.password || '',
@@ -632,7 +529,7 @@ class MailboxStorage {
       seenInBatch.add(cleanEmail);
       this.mailboxes.set(id, {
         id,
-        ownerId,
+        ownerId: UNIFIED_OWNER_ID,
         email: cleanEmail,
         displayEmail: acc.displayEmail || cleanEmail,
         provider: acc.provider || detectProvider(cleanEmail),
@@ -641,7 +538,6 @@ class MailboxStorage {
         clientId: acc.clientId,
         authType: 'token_import',
         recoveryEmail: acc.recoveryEmail || '',
-        grantedTelegramIds: [],
         status: 'untested',
         protocol: null,
         lastError: null,
@@ -676,58 +572,13 @@ class MailboxStorage {
     };
   }
 
-  async saveOfficialOAuthMailbox(
-    ownerId,
-    { email, displayEmail, refreshToken, clientId, protocol = 'graph', replaceExisting = false },
-  ) {
-    assertOwnerId(ownerId);
-    await this.ensureLoaded();
-
-    return this.persistWithRollback(() => {
-      if (replaceExisting) {
-        for (const [key, mb] of this.mailboxes.entries()) {
-          if (mb.ownerId === ownerId && mb.email.toLowerCase() !== email.toLowerCase()) {
-            this.mailboxes.delete(key);
-          }
-        }
-      }
-
-      const cleanEmail = email.toLowerCase();
-      const id = generateMailboxId(ownerId, cleanEmail);
-      const now = new Date().toISOString();
-      const existing = this.mailboxes.get(id);
-
-      const record = {
-        id,
-        ownerId,
-        email: cleanEmail,
-        displayEmail: displayEmail || email,
-        provider: detectProvider(cleanEmail),
-        password: '',
-        refreshToken,
-        clientId,
-        authType: 'ms_oauth',
-        recoveryEmail: '',
-        grantedTelegramIds: existing?.grantedTelegramIds || [],
-        status: 'live',
-        protocol,
-        lastError: null,
-        lastCheckedAt: now,
-        unreadCount: existing?.unreadCount ?? 0,
-        createdAt: existing?.createdAt || now,
-        updatedAt: now,
-      };
-
-      this.mailboxes.set(id, record);
-      return record;
-    });
+  async importRawTextForCustomer(_telegramUserId, rawText) {
+    return this.importRawTextUnified(rawText);
   }
 
-  async removeForOwner(id, ownerId) {
-    assertOwnerId(ownerId);
+  async remove(id) {
     await this.ensureLoaded();
-    const existing = this.mailboxes.get(id);
-    if (!existing || existing.ownerId !== ownerId) {
+    if (!this.mailboxes.has(id)) {
       return false;
     }
     return this.persistWithRollback(() => {
@@ -736,32 +587,33 @@ class MailboxStorage {
     });
   }
 
-  async clearOwner(ownerId) {
-    assertOwnerId(ownerId);
-    await this.ensureLoaded();
-    const toRemove = [];
-    for (const [id, mb] of this.mailboxes.entries()) {
-      if (mb.ownerId === ownerId) {
-        toRemove.push(id);
-      }
-    }
-    if (toRemove.length === 0) return 0;
+  async removeForOwner(id) {
+    return this.remove(id);
+  }
 
+  async clearAll() {
+    await this.ensureLoaded();
+    const count = this.mailboxes.size;
+    if (count === 0) return 0;
     return this.persistWithRollback(() => {
-      for (const id of toRemove) {
-        this.mailboxes.delete(id);
-      }
-      return toRemove.length;
+      this.mailboxes.clear();
+      return count;
     });
   }
 
-  async exportTextForOwner(ownerId) {
-    assertOwnerId(ownerId);
+  async clearOwner() {
+    return this.clearAll();
+  }
+
+  async exportText() {
     await this.ensureLoaded();
     return Array.from(this.mailboxes.values())
-      .filter((mb) => mb.ownerId === ownerId)
       .map((mb) => formatAccountLine(mb))
       .join('\n');
+  }
+
+  async exportTextForOwner() {
+    return this.exportText();
   }
 
   async getTelegramPrefs(telegramUserId) {
@@ -769,24 +621,15 @@ class MailboxStorage {
     return this.telegramPrefs.get(String(telegramUserId)) || null;
   }
 
-  async setTelegramPrefs(telegramUserId, patch, { strictPersist = false } = {}) {
+  async setTelegramPrefs(telegramUserId, patch) {
     await this.ensureLoaded();
     const key = String(telegramUserId);
     const prev = this.telegramPrefs.get(key) || {};
     const next = { ...prev, ...patch, updatedAt: new Date().toISOString() };
     this.telegramPrefs.set(key, next);
-    if (strictPersist) {
-      try {
-        await this.persist();
-      } catch (err) {
-        this.telegramPrefs.set(key, prev);
-        throw err;
-      }
-    } else {
-      await this.persist().catch((err) => {
-        logger.warn('[storage] Telegram prefs persist warning:', err.message);
-      });
-    }
+    await this.persist().catch((err) => {
+      logger.warn('[storage] Telegram prefs persist warning:', err.message);
+    });
     return next;
   }
 }

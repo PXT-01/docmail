@@ -1,10 +1,7 @@
 import express from 'express';
 import { config } from '../config.js';
 import { parseBulkTokens } from '../services/tokenParser.js';
-import {
-  storage as defaultStorage,
-  normalizeTelegramIdList,
-} from '../services/storage.js';
+import { storage as defaultStorage } from '../services/storage.js';
 import { clearTokenCache } from '../services/oauth.js';
 import { timingSafeEqualStr } from '../services/cryptoBox.js';
 import {
@@ -154,12 +151,12 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     res.json({ count: preview.length, accounts: preview, errors });
   });
 
-  // Import token lines (supports optional grantedTelegramIds assignment on import)
+  // Import token lines into unified storage
   router.post(
     '/mailboxes/import',
     importLimiter,
     asyncHandler(async (req, res) => {
-      const { rawText = '', grantedTelegramIds } = req.body || {};
+      const { rawText = '' } = req.body || {};
       if (!String(rawText).trim()) {
         return res.status(400).json({ error: 'Vui lòng dán ít nhất 1 dòng dữ liệu token.' });
       }
@@ -172,9 +169,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
         });
       }
 
-      const result = await storageInstance.upsertManyForOwner(req.ownerId, accounts, {
-        grantedTelegramIds,
-      });
+      const result = await storageInstance.upsertMany(accounts);
       for (const mb of result.mailboxes) {
         clearTokenCache(mb.id);
       }
@@ -194,7 +189,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     '/mailboxes/connect',
     importLimiter,
     asyncHandler(async (req, res) => {
-      const { rawText = '', folder = 'all', grantedTelegramIds } = req.body || {};
+      const { rawText = '', folder = 'all' } = req.body || {};
       if (!String(rawText).trim()) {
         return res.status(400).json({ error: 'Vui lòng dán dữ liệu token tài khoản.' });
       }
@@ -207,15 +202,13 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
         });
       }
 
-      const saved = await storageInstance.upsertManyForOwner(req.ownerId, accounts, {
-        grantedTelegramIds,
-      });
+      const saved = await storageInstance.upsertMany(accounts);
       for (const mb of saved.mailboxes) {
         clearTokenCache(mb.id);
       }
 
       const targetId = saved.mailboxes[0].id;
-      const rawMailbox = await storageInstance.getByIdForOwner(targetId, req.ownerId);
+      const rawMailbox = await storageInstance.getById(targetId);
 
       const [folderRes, msgRes] = await Promise.all([
         fetchFolders(rawMailbox, { storageInstance }).catch(() => ({ folders: [], protocol: null })),
@@ -223,9 +216,9 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       ]);
 
       const updatedMailbox = storageInstance.sanitize(
-        await storageInstance.getByIdForOwner(targetId, req.ownerId),
+        await storageInstance.getById(targetId),
       );
-      const allMailboxes = await storageInstance.listByOwner(req.ownerId);
+      const allMailboxes = await storageInstance.listAll();
 
       res.json({
         ok: true,
@@ -241,24 +234,6 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
         total: msgRes.total ?? (msgRes.messages || []).length,
         folder: msgRes.folder || folder,
       });
-    }),
-  );
-
-  // Assign / update allowed Telegram User IDs for a specific mailbox
-  router.patch(
-    '/mailboxes/:id/permissions',
-    asyncHandler(async (req, res) => {
-      const rawIds = req.body?.telegramUserIds ?? req.body?.grantedTelegramIds ?? '';
-      const normalized = normalizeTelegramIdList(rawIds);
-      const updated = await storageInstance.setTelegramPermissions(
-        req.params.id,
-        req.ownerId,
-        normalized,
-      );
-      if (!updated) {
-        return res.status(404).json({ error: 'Không tìm thấy hòm thư hoặc không có quyền.' });
-      }
-      res.json({ ok: true, mailbox: updated });
     }),
   );
 

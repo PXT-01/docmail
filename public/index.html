@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MailBox — Outlook / Hotmail Token</title>
+    <title>XTMail</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -19,8 +19,8 @@
               </svg>
             </span>
             <span class="brand-text">
-              <strong data-i18n="brandName">MailBox</strong>
-              <span data-i18n="brandSub">Outlook · Hotmail</span>
+              <strong data-i18n="brandName">XTMail</strong>
+              <span data-i18n="brandSub">Webmail</span>
             </span>
           </a>
 
@@ -118,17 +118,8 @@
             </button>
           </div>
 
-          <div class="import-tg-row">
-            <input
-              type="text"
-              id="import-tg-ids"
-              autocomplete="off"
-              placeholder="Gán sẵn Telegram User ID khách hàng (tùy chọn, VD: 123456789, 987654321)"
-            />
-          </div>
-
           <div class="import-foot-hint" data-i18n="importHintKeepOld">
-            Lưu tự động trên máy · Tạo đường dẫn /:email · Giữ nguyên tài khoản cũ
+            Đồng bộ tự động Web & Telegram Bot · Tạo đường dẫn /:email · Giữ nguyên tài khoản cũ
           </div>
           <div class="import-feedback" id="import-feedback" hidden></div>
         </div>
@@ -293,25 +284,6 @@
       </main>
     </div>
 
-    <!-- Modal: Phân quyền Telegram User ID cho từng tài khoản -->
-    <div class="mono-modal-backdrop" id="perm-modal" hidden>
-      <div class="mono-modal" role="dialog" aria-modal="true">
-        <div class="mono-modal-head">
-          <h3 data-i18n="permModalTitle">Phân quyền Telegram Bot</h3>
-          <button class="micro-btn" id="btn-close-perm-modal" aria-label="Close">✕</button>
-        </div>
-        <p class="mono-modal-desc" id="perm-modal-email"></p>
-        <p class="mono-modal-sub" data-i18n="permModalDesc">
-          Nhập các Telegram User ID được phép gửi email này vào Bot để đọc thư:
-        </p>
-        <textarea id="perm-modal-input" rows="3" spellcheck="false" placeholder="556677889, 112233445"></textarea>
-        <div class="mono-modal-foot">
-          <button class="btn-outline" id="btn-cancel-perm-modal" data-i18n="btnClose">Đóng</button>
-          <button class="btn-solid" id="btn-save-perm-modal" data-i18n="permModalSave">Lưu phân quyền</button>
-        </div>
-      </div>
-    </div>
-
     <!-- Modal: Đăng nhập Admin khi chạy trên Hosting có bật ADMIN_PASSWORD -->
     <div class="mono-modal-backdrop" id="admin-login-modal" hidden>
       <form class="mono-modal" id="admin-login-form">
@@ -319,7 +291,7 @@
           <h3 data-i18n="adminLoginTitle">Đăng nhập Quản trị (Admin)</h3>
         </div>
         <p class="mono-modal-sub" data-i18n="adminLoginDesc">
-          Nhập mật khẩu Admin (ADMIN_PASSWORD) để quản lý danh sách hòm thư và phân quyền Telegram.
+          Nhập mật khẩu Admin (ADMIN_PASSWORD) để mở khóa danh sách hòm thư trên XTMail.
         </p>
         <input type="password" id="admin-password-input" autocomplete="current-password" placeholder="Admin password..." required />
         <div class="mono-modal-foot">

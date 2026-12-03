@@ -1,7 +1,7 @@
 services:
-  outlook-webmail:
+  xtmail:
     build: .
-    container_name: outlook-token-mail-reader
+    container_name: xtmail
     restart: unless-stopped
     ports:
       - "3000:3000"
