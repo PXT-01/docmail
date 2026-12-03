@@ -6,13 +6,15 @@ export const BOT_LANGUAGES = [
 
 export const BOT_STRINGS = {
   vi: {
-    welcomeTitle: '📬 <b>XTMail Bot</b>',
+    welcomeTitle: '📬 <b>XTMail</b>',
     welcomeBody:
-      '• Gửi trực tiếp <b>địa chỉ email</b> (ví dụ: <code>example@outlook.com</code>) để tra cứu và đọc hòm thư ngay.\n• Hoặc <b>dán trực tiếp dữ liệu token</b> (1 hoặc nhiều dòng <code>email|password|refresh_token|client_id</code>, hoặc gửi file <code>.txt</code>) ngay trong khung chat này để import luôn mà không cần ra web.',
+      '━━━━━━━━━━━━━━━━━━\nTra cứu & đọc hòm thư nhanh ngay trên Telegram:\n\n1️⃣ <b>Đọc hòm thư:</b> Gửi địa chỉ email\n   <code>example@outlook.com</code>\n\n2️⃣ <b>Import nhanh:</b> Dán trực tiếp token hoặc gửi file <code>.txt</code>\n   <code>email|pass|refresh_token|client_id</code>',
 
     btnImportData: '📥 Import dữ liệu',
-    btnInbox: '📥 Inbox',
-    btnJunk: '🛡️ Junk Mail',
+    btnInbox: '📥 Hộp thư đến',
+    btnJunk: '🛡️ Thư rác (Junk)',
+    btnSwitchInbox: '📥 Sang Hộp thư đến',
+    btnSwitchJunk: '🛡️ Sang Thư rác',
     btnRefresh: '🔄 Làm mới',
     btnBack: '⬅️ Quay lại',
     btnMainMenu: '🏠 Menu chính',
@@ -22,22 +24,24 @@ export const BOT_STRINGS = {
     btnPartNext: 'Phần sau ▶️',
     btnLanguage: '🌐 Ngôn ngữ',
 
-    mailboxFoundTitle: '✅ <b>Tìm thấy tài khoản khả dụng</b>',
+    mailboxFoundTitle: '📬 <b>HÒM THƯ SẴN SÀNG</b>',
+    mailboxFoundCard:
+      '<blockquote>📧 <code>{email}</code>\n🟢 Trạng thái: <b>Đã kết nối</b></blockquote>\nChọn thư mục bên dưới để mở danh sách email:',
     mailboxFoundBody:
-      '📧 Email: <code>{email}</code>\n\nChọn thư mục bên dưới để đọc thư ngay (không cần đăng nhập lại):',
+      '<blockquote>📧 <code>{email}</code>\n🟢 Trạng thái: <b>Đã kết nối</b></blockquote>\nChọn thư mục bên dưới để mở danh sách email:',
     mailboxNotFound:
-      '❌ <b>Không tìm thấy dữ liệu</b>\n\nEmail <code>{email}</code> chưa được import vào hệ thống.\n💡 Dán trực tiếp dòng token <code>email|password|refresh_token|client_id</code> vào chat này để import ngay!',
+      '❌ <b>CHƯA CÓ TRONG HỆ THỐNG</b>\n<blockquote>📧 <code>{email}</code></blockquote>\n💡 Dán trực tiếp dòng token <code>email|pass|refresh_token|client_id</code> vào khung chat này để import và đọc ngay!',
     invalidInputHint:
-      '💡 Gửi <b>địa chỉ email</b> (ví dụ: <code>name@outlook.com</code>) để đọc thư, hoặc dán trực tiếp dòng token <code>email|password|refresh_token|client_id</code> vào khung chat để import ngay.',
+      '💡 Gửi <b>địa chỉ email</b> (ví dụ: <code>name@outlook.com</code>) để đọc thư, hoặc dán trực tiếp dòng token <code>email|pass|refresh_token|client_id</code> vào chat để import.',
 
-    importPromptTitle: '📥 <b>Import dữ liệu trực tiếp trên Telegram</b>',
+    importPromptTitle: '📥 <b>IMPORT TRỰC TIẾP TRÊN TELEGRAM</b>',
     importPromptBody:
-      'Dán trực tiếp <b>1 hoặc nhiều dòng</b> tài khoản ngay vào khung chat này (hoặc gửi file <code>.txt</code> / <code>.csv</code>):\n\n<code>email@outlook.com|password|refresh_token|client_id</code>\n\n✅ Không cần mở trình duyệt web — hệ thống tự động nhận tất cả và đồng bộ chung với XTMail.',
-    importNotifyTitle: '📥 <b>Kết quả Import dữ liệu</b>',
+      '━━━━━━━━━━━━━━━━━━\nDán <b>1 hoặc nhiều dòng</b> tài khoản ngay vào khung chat này (hoặc gửi file <code>.txt</code> / <code>.csv</code>):\n\n<blockquote><code>email@outlook.com|pass|refresh_token|client_id</code></blockquote>\n✅ Tự động lưu & đồng bộ chung giữa Telegram Bot và XTMail Web.',
+    importNotifyTitle: '✅ <b>KẾT QUẢ IMPORT DỮ LIỆU</b>',
     importNotifyStats:
-      '• Thành công: <b>{created}</b>\n• Trùng lặp: <b>{duplicates}</b>\n• Thất bại: <b>{failed}</b>',
+      '<blockquote>• Mới: <b>{created}</b>   ·   Trùng: <b>{duplicates}</b>   ·   Lỗi: <b>{failed}</b></blockquote>',
     importNotifyReady:
-      '\n💡 Gửi bất kỳ địa chỉ email nào vừa import vào cuộc trò chuyện này để đọc thư ngay!',
+      '💡 Chạm vào email phía trên để copy rồi gửi vào chat để mở hòm thư ngay!',
     errFileTooLarge:
       '⚠️ File quá lớn (tối đa 2MB). Vui lòng chia nhỏ file hoặc dán trực tiếp vào chat.',
 
@@ -45,37 +49,45 @@ export const BOT_STRINGS = {
       '🔒 Để bảo mật hòm thư, vui lòng chỉ sử dụng bot trong cuộc trò chuyện riêng tư (Private Chat).',
     rateLimited: '⏳ Bạn thao tác quá nhanh. Vui lòng thử lại sau {seconds} giây.',
 
-    folderInboxTitle: '📥 <b>Inbox</b>',
-    folderJunkTitle: '🛡️ <b>Junk Mail</b>',
-    pageInfo: 'Trang {page}',
-    emptyFolder: '📭 Không có email nào trong thư mục này.',
-    selectEmailHint: 'Nhấn nút số bên dưới để xem nội dung email:',
+    folderInboxTitle: '📥 <b>HỘP THƯ ĐẾN (INBOX)</b>',
+    folderJunkTitle: '🛡️ <b>THƯ RÁC (JUNK MAIL)</b>',
+    folderTotalLabel: 'Tổng: <b>{total}</b> thư',
+    pageInfo: 'Trang <b>{page}</b>',
+    pageOfTotal: 'Trang <b>{page}/{totalPages}</b>',
+    emptyFolder: '📭 <i>Thư mục này hiện chưa có email nào.</i>',
+    selectEmailHint: '👇 Chạm nút số bên dưới để mở đọc nội dung chi tiết:',
+    otpCopyHint: 'chạm để copy',
+    openLinkLabel: 'Mở liên kết',
 
-    detailFrom: 'Người gửi',
+    detailFrom: 'Từ',
+    detailTo: 'Hòm thư',
     detailSubject: 'Tiêu đề',
     detailTime: 'Thời gian',
-    detailOtp: 'Mã OTP',
-    detailPartInfo: '<i>(Phần {part}/{totalParts})</i>',
+    detailAttachments: 'Đính kèm',
+    detailOtp: 'MÃ OTP',
+    detailPartInfo: '📄 <i>Đang xem phần {part}/{totalParts}</i>',
     detailNoSubject: '(Không có tiêu đề)',
-    detailUnknownSender: '(Không rõ)',
+    detailUnknownSender: '(Không rõ người gửi)',
     detailEmptyBody: '(Email không có nội dung văn bản)',
 
     langTitle: '🌐 <b>Chọn ngôn ngữ / Select language / Escolha o idioma:</b>',
     langUpdated: '✅ Đã chuyển sang Tiếng Việt.',
 
     errFetchMail: '⚠️ Không thể xử lý lúc này ({reason}).',
-    errMessageExpired: 'Phiên tra cứu đã hết hạn hoặc tài khoản không còn tồn tại.',
+    errMessageExpired: '⚠️ Phiên xem thư đã hết hạn. Vui lòng gửi lại địa chỉ email.',
     refreshedToast: 'Đã làm mới!',
   },
 
   en: {
-    welcomeTitle: '📬 <b>XTMail Bot</b>',
+    welcomeTitle: '📬 <b>XTMail</b>',
     welcomeBody:
-      '• Send an <b>email address</b> directly (e.g. <code>example@outlook.com</code>) to look up and read its mailbox.\n• Or <b>paste token lines directly</b> in this chat (1 or multiple <code>email|password|refresh_token|client_id</code> lines, or send a <code>.txt</code> file) to import immediately without opening the web.',
+      '━━━━━━━━━━━━━━━━━━\nLook up & read mailboxes directly in Telegram:\n\n1️⃣ <b>Read Mail:</b> Send an email address\n   <code>example@outlook.com</code>\n\n2️⃣ <b>Quick Import:</b> Paste tokens or upload a <code>.txt</code> file\n   <code>email|pass|refresh_token|client_id</code>',
 
     btnImportData: '📥 Import Data',
     btnInbox: '📥 Inbox',
     btnJunk: '🛡️ Junk Mail',
+    btnSwitchInbox: '📥 Go to Inbox',
+    btnSwitchJunk: '🛡️ Go to Junk',
     btnRefresh: '🔄 Refresh',
     btnBack: '⬅️ Back',
     btnMainMenu: '🏠 Main Menu',
@@ -85,59 +97,69 @@ export const BOT_STRINGS = {
     btnPartNext: 'Next Part ▶️',
     btnLanguage: '🌐 Language',
 
-    mailboxFoundTitle: '✅ <b>Account Available</b>',
+    mailboxFoundTitle: '📬 <b>MAILBOX READY</b>',
+    mailboxFoundCard:
+      '<blockquote>📧 <code>{email}</code>\n🟢 Status: <b>Connected</b></blockquote>\nSelect a folder below to view messages:',
     mailboxFoundBody:
-      '📧 Email: <code>{email}</code>\n\nChoose a folder below to read emails immediately (no re-login required):',
+      '<blockquote>📧 <code>{email}</code>\n🟢 Status: <b>Connected</b></blockquote>\nSelect a folder below to view messages:',
     mailboxNotFound:
-      '❌ <b>No Data Found</b>\n\n<code>{email}</code> has not been imported yet.\n💡 Paste its <code>email|password|refresh_token|client_id</code> line directly into this chat to import right away!',
+      '❌ <b>MAILBOX NOT FOUND</b>\n<blockquote>📧 <code>{email}</code></blockquote>\n💡 Paste its <code>email|pass|refresh_token|client_id</code> line directly in this chat to import right away!',
     invalidInputHint:
-      '💡 Send a valid <b>email address</b> (e.g. <code>name@outlook.com</code>) to read mail, or paste <code>email|password|refresh_token|client_id</code> directly in chat to import.',
+      '💡 Send an <b>email address</b> (e.g. <code>name@outlook.com</code>) to read mail, or paste <code>email|pass|refresh_token|client_id</code> directly in chat to import.',
 
-    importPromptTitle: '📥 <b>Direct Import in Telegram</b>',
+    importPromptTitle: '📥 <b>DIRECT IMPORT IN TELEGRAM</b>',
     importPromptBody:
-      'Paste <b>one or more account lines</b> directly into this chat (or send a <code>.txt</code> / <code>.csv</code> file):\n\n<code>email@outlook.com|password|refresh_token|client_id</code>\n\n✅ No browser needed — all imported accounts are available immediately across Telegram Bot and XTMail Web.',
-    importNotifyTitle: '📥 <b>Import Summary</b>',
+      '━━━━━━━━━━━━━━━━━━\nPaste <b>one or more lines</b> directly in this chat (or upload a <code>.txt</code> / <code>.csv</code> file):\n\n<blockquote><code>email@outlook.com|pass|refresh_token|client_id</code></blockquote>\n✅ Automatically saved & synced across Telegram Bot and XTMail Web.',
+    importNotifyTitle: '✅ <b>IMPORT SUMMARY</b>',
     importNotifyStats:
-      '• Succeeded: <b>{created}</b>\n• Duplicates: <b>{duplicates}</b>\n• Failed: <b>{failed}</b>',
+      '<blockquote>• Added: <b>{created}</b>   ·   Duplicate: <b>{duplicates}</b>   ·   Failed: <b>{failed}</b></blockquote>',
     importNotifyReady:
-      '\n💡 Send any imported email address in this chat to start reading emails!',
+      '💡 Tap any email above to copy and send it here to read messages!',
     errFileTooLarge:
       '⚠️ File is too large (max 2MB). Please split the file or paste lines directly.',
 
     privateChatOnly: '🔒 For your privacy, please use this bot in a direct Private Chat.',
     rateLimited: '⏳ Too many requests. Please wait {seconds}s and try again.',
 
-    folderInboxTitle: '📥 <b>Inbox</b>',
-    folderJunkTitle: '🛡️ <b>Junk Mail</b>',
-    pageInfo: 'Page {page}',
-    emptyFolder: '📭 No emails found in this folder.',
-    selectEmailHint: 'Tap a number button below to read the full email:',
+    folderInboxTitle: '📥 <b>INBOX</b>',
+    folderJunkTitle: '🛡️ <b>JUNK MAIL</b>',
+    folderTotalLabel: 'Total: <b>{total}</b>',
+    pageInfo: 'Page <b>{page}</b>',
+    pageOfTotal: 'Page <b>{page}/{totalPages}</b>',
+    emptyFolder: '📭 <i>No emails in this folder right now.</i>',
+    selectEmailHint: '👇 Tap a number below to open the full email:',
+    otpCopyHint: 'tap to copy',
+    openLinkLabel: 'Open link',
 
     detailFrom: 'From',
+    detailTo: 'Mailbox',
     detailSubject: 'Subject',
-    detailTime: 'Date',
-    detailOtp: 'OTP Code',
-    detailPartInfo: '<i>(Part {part}/{totalParts})</i>',
+    detailTime: 'Time',
+    detailAttachments: 'Attachments',
+    detailOtp: 'OTP CODE',
+    detailPartInfo: '📄 <i>Reading part {part}/{totalParts}</i>',
     detailNoSubject: '(No subject)',
-    detailUnknownSender: '(Unknown)',
+    detailUnknownSender: '(Unknown sender)',
     detailEmptyBody: '(No plain text content)',
 
     langTitle: '🌐 <b>Select language / Chọn ngôn ngữ / Escolha o idioma:</b>',
     langUpdated: '✅ Language switched to English.',
 
     errFetchMail: '⚠️ Unable to process request ({reason}).',
-    errMessageExpired: 'This lookup session expired or the mailbox was removed.',
+    errMessageExpired: '⚠️ Session expired. Please send the email address again.',
     refreshedToast: 'Refreshed!',
   },
 
   'pt-BR': {
-    welcomeTitle: '📬 <b>XTMail Bot</b>',
+    welcomeTitle: '📬 <b>XTMail</b>',
     welcomeBody:
-      '• Envie diretamente o <b>endereço de e-mail</b> (ex.: <code>exemplo@outlook.com</code>) para abrir e ler a caixa.\n• Ou <b>cole os tokens diretamente</b> neste chat (1 ou várias linhas <code>email|password|refresh_token|client_id</code>, ou envie um arquivo <code>.txt</code>) para importar na hora sem precisar abrir o site.',
+      '━━━━━━━━━━━━━━━━━━\nConsulte e leia e-mails direto no Telegram:\n\n1️⃣ <b>Ler E-mail:</b> Envie o endereço\n   <code>exemplo@outlook.com</code>\n\n2️⃣ <b>Importar Rápido:</b> Cole tokens ou envie arquivo <code>.txt</code>\n   <code>email|pass|refresh_token|client_id</code>',
 
     btnImportData: '📥 Importar dados',
-    btnInbox: '📥 Inbox',
-    btnJunk: '🛡️ Junk Mail',
+    btnInbox: '📥 Caixa de Entrada',
+    btnJunk: '🛡️ Lixo Eletrônico',
+    btnSwitchInbox: '📥 Ver Entrada',
+    btnSwitchJunk: '🛡️ Ver Lixo Eletr.',
     btnRefresh: '🔄 Atualizar',
     btnBack: '⬅️ Voltar',
     btnMainMenu: '🏠 Menu principal',
@@ -147,48 +169,56 @@ export const BOT_STRINGS = {
     btnPartNext: 'Próx. parte ▶️',
     btnLanguage: '🌐 Idioma',
 
-    mailboxFoundTitle: '✅ <b>Conta Disponível</b>',
+    mailboxFoundTitle: '📬 <b>CAIXA PRONTA</b>',
+    mailboxFoundCard:
+      '<blockquote>📧 <code>{email}</code>\n🟢 Status: <b>Conectada</b></blockquote>\nEscolha uma pasta abaixo para ver os e-mails:',
     mailboxFoundBody:
-      '📧 E-mail: <code>{email}</code>\n\nEscolha uma pasta abaixo para ler os e-mails imediatamente (sem precisar fazer login novamente):',
+      '<blockquote>📧 <code>{email}</code>\n🟢 Status: <b>Conectada</b></blockquote>\nEscolha uma pasta abaixo para ver os e-mails:',
     mailboxNotFound:
-      '❌ <b>Sem dados</b>\n\nO e-mail <code>{email}</code> ainda não foi importado.\n💡 Cole a linha <code>email|password|refresh_token|client_id</code> diretamente neste chat para importar agora!',
+      '❌ <b>CONTA NÃO ENCONTRADA</b>\n<blockquote>📧 <code>{email}</code></blockquote>\n💡 Cole a linha <code>email|pass|refresh_token|client_id</code> neste chat para importar na hora!',
     invalidInputHint:
-      '💡 Envie um <b>endereço de e-mail</b> (ex.: <code>nome@outlook.com</code>) para ler e-mails, ou cole <code>email|password|refresh_token|client_id</code> diretamente no chat para importar.',
+      '💡 Envie um <b>endereço de e-mail</b> (ex.: <code>nome@outlook.com</code>) para ler, ou cole <code>email|pass|refresh_token|client_id</code> no chat para importar.',
 
-    importPromptTitle: '📥 <b>Importação Direta no Telegram</b>',
+    importPromptTitle: '📥 <b>IMPORTAÇÃO DIRETA NO TELEGRAM</b>',
     importPromptBody:
-      'Cole <b>uma ou mais linhas de conta</b> diretamente neste chat (ou envie um arquivo <code>.txt</code> / <code>.csv</code>):\n\n<code>email@outlook.com|password|refresh_token|client_id</code>\n\n✅ Sem precisar abrir navegador — todas as contas ficam disponíveis imediatamente no Bot e no XTMail Web.',
-    importNotifyTitle: '📥 <b>Resultado da Importação</b>',
+      '━━━━━━━━━━━━━━━━━━\nCole <b>uma ou mais linhas</b> diretamente neste chat (ou envie um arquivo <code>.txt</code> / <code>.csv</code>):\n\n<blockquote><code>email@outlook.com|pass|refresh_token|client_id</code></blockquote>\n✅ Salvo e sincronizado automaticamente entre o Bot e o XTMail Web.',
+    importNotifyTitle: '✅ <b>RESULTADO DA IMPORTAÇÃO</b>',
     importNotifyStats:
-      '• Sucesso: <b>{created}</b>\n• Duplicadas: <b>{duplicates}</b>\n• Falhas: <b>{failed}</b>',
+      '<blockquote>• Novas: <b>{created}</b>   ·   Duplicadas: <b>{duplicates}</b>   ·   Falhas: <b>{failed}</b></blockquote>',
     importNotifyReady:
-      '\n💡 Envie qualquer endereço de e-mail importado neste chat para ler as mensagens!',
+      '💡 Toque em qualquer e-mail acima para copiar e envie aqui para abrir!',
     errFileTooLarge:
       '⚠️ Arquivo muito grande (máx. 2MB). Divida o arquivo ou cole as linhas diretamente.',
 
     privateChatOnly: '🔒 Para sua privacidade, use este bot apenas em conversa privada.',
     rateLimited: '⏳ Muitas solicitações. Aguarde {seconds}s e tente novamente.',
 
-    folderInboxTitle: '📥 <b>Inbox</b>',
-    folderJunkTitle: '🛡️ <b>Junk Mail</b>',
-    pageInfo: 'Página {page}',
-    emptyFolder: '📭 Nenhum e-mail encontrado nesta pasta.',
-    selectEmailHint: 'Toque em um número abaixo para abrir o e-mail:',
+    folderInboxTitle: '📥 <b>CAIXA DE ENTRADA (INBOX)</b>',
+    folderJunkTitle: '🛡️ <b>LIXO ELETRÔNICO (JUNK)</b>',
+    folderTotalLabel: 'Total: <b>{total}</b>',
+    pageInfo: 'Página <b>{page}</b>',
+    pageOfTotal: 'Página <b>{page}/{totalPages}</b>',
+    emptyFolder: '📭 <i>Nenhum e-mail nesta pasta no momento.</i>',
+    selectEmailHint: '👇 Toque no número abaixo para abrir o e-mail completo:',
+    otpCopyHint: 'toque p/ copiar',
+    openLinkLabel: 'Abrir link',
 
     detailFrom: 'De',
+    detailTo: 'Caixa',
     detailSubject: 'Assunto',
     detailTime: 'Data',
-    detailOtp: 'Código OTP',
-    detailPartInfo: '<i>(Parte {part}/{totalParts})</i>',
+    detailAttachments: 'Anexos',
+    detailOtp: 'CÓDIGO OTP',
+    detailPartInfo: '📄 <i>Lendo parte {part}/{totalParts}</i>',
     detailNoSubject: '(Sem assunto)',
-    detailUnknownSender: '(Desconhecido)',
+    detailUnknownSender: '(Remetente desconhecido)',
     detailEmptyBody: '(Sem conteúdo em texto)',
 
     langTitle: '🌐 <b>Escolha o idioma / Select language / Chọn ngôn ngữ:</b>',
     langUpdated: '✅ Idioma alterado para Português (Brasil).',
 
     errFetchMail: '⚠️ Não foi possível processar ({reason}).',
-    errMessageExpired: 'Esta sessão expirou ou a conta foi removida.',
+    errMessageExpired: '⚠️ Sessão expirada. Envie o endereço de e-mail novamente.',
     refreshedToast: 'Atualizado!',
   },
 };

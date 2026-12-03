@@ -2,7 +2,6 @@ import { config } from '../config.js';
 import { storage as defaultStorage, generateMailboxId } from '../services/storage.js';
 import { clearTokenCache } from '../services/oauth.js';
 import { fetchMessages, fetchMessageDetail } from '../services/mailService.js';
-import { stripHtml } from '../services/otpExtractor.js';
 import { SlidingWindowLimiter } from '../middleware/rateLimit.js';
 import { logger, redactSensitive } from '../utils/logger.js';
 import { BOT_LANGUAGES, bt, detectTelegramLang, getBotLocale } from './i18n.js';
@@ -10,17 +9,159 @@ import { TelegramApiClient } from './telegramApi.js';
 import { MessageRefStore } from './refStore.js';
 
 const PAGE_SIZE = 5;
-const BODY_CHUNK_CHARS = 2600;
+const BODY_CHUNK_CHARS = 2200;
 const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024; // 2MB
 const EMAIL_ONLY_REGEX = /^[^\s@|<>]+@[^\s@|<>]+\.[^\s@|<>]+$/i;
+const DIVIDER = '━━━━━━━━━━━━━━━━━━';
 
-function normalizeEmailCandidate(raw = '') {
-  return String(raw || '')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .trim()
-    .replace(/^mailto:/i, '')
-    .replace(/^<+|>+$/g, '')
-    .trim();
+const NAMED_HTML_ENTITIES = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  '#39': "'",
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
+  ndash: '–',
+  mdash: '—',
+  bull: '•',
+  middot: '·',
+  hellip: '…',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  zwnj: '',
+  zwj: '',
+  shy: '',
+};
+
+const ACTION_LINK_KEYWORDS =
+  /\b(verify|confirm|reset|activate|login|sign\s*in|approve|security|unlock|recover|code|xác\s*minh|xác\s*nhận|kích\s*hoạt|đặt\s*lại|đăng\s*nhập|bảo\s*mật|mở\s*khóa|confirmar|verificar|ativar|redefinir)\b/i;
+
+function stripInvisibleSpacers(str = '') {
+  return String(str || '').replace(
+    /[\u034F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]+/g,
+    '',
+  );
+}
+
+function decodeHtmlEntities(input = '') {
+  return String(input || '').replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|[a-zA-Z]{2,10});/g, (full, ent) => {
+    const lower = ent.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, lower)) {
+      return NAMED_HTML_ENTITIES[lower];
+    }
+    if (lower.startsWith('#x')) {
+      const code = parseInt(lower.slice(2), 16);
+      if (Number.isFinite(code) && code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+        return String.fromCodePoint(code);
+      }
+      return '';
+    }
+    if (lower.startsWith('#')) {
+      const code = parseInt(lower.slice(1), 10);
+      if (code === 9 || code === 10) return '\n';
+      if (Number.isFinite(code) && code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+        return String.fromCodePoint(code);
+      }
+      return '';
+    }
+    return full;
+  });
+}
+
+function normalizeMultiParagraphText(raw = '') {
+  const cleaned = stripInvisibleSpacers(decodeHtmlEntities(raw)).replace(/\r\n?/g, '\n');
+  const lines = cleaned.split('\n').map((line) => line.replace(/[ \t\f\v\u00A0]+/g, ' ').trim());
+
+  const out = [];
+  let blankStreak = 0;
+  let prevLine = '';
+
+  for (const line of lines) {
+    if (!line) {
+      if (out.length > 0 && blankStreak === 0) {
+        out.push('');
+        blankStreak = 1;
+      }
+      continue;
+    }
+    // Avoid repeating identical decorative divider lines back-to-back
+    if (/^[─━\-_=*]{5,}$/.test(line) && /^[─━\-_=*]{5,}$/.test(prevLine)) {
+      continue;
+    }
+    out.push(line);
+    blankStreak = 0;
+    prevLine = line;
+  }
+
+  while (out.length > 0 && out[out.length - 1] === '') {
+    out.pop();
+  }
+
+  return out.join('\n');
+}
+
+function htmlToReadableText(html = '') {
+  if (!html || !String(html).trim()) return '';
+
+  let s = String(html);
+
+  // 1. Remove comments (including Outlook <!--[if mso]>...<![endif]-->) and non-visible blocks
+  s = s
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(head|style|script|noscript|svg|title)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(meta|link)\b[^>]*\/?>/gi, '');
+
+  // 2. Preserve important action/verification links while keeping marketing footers clean
+  s = s.replace(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, rawHref, inner) => {
+    const href = decodeHtmlEntities(rawHref).trim();
+    const label = normalizeMultiParagraphText(String(inner).replace(/<[^>]+>/g, ' ')).replace(/\n+/g, ' ').trim();
+
+    if (!/^https?:\/\//i.test(href)) {
+      return label ? ` ${label} ` : ' ';
+    }
+    if (!label) {
+      return href.length <= 120 ? ` ${href} ` : ' ';
+    }
+    if (label.includes('http://') || label.includes('https://')) {
+      return ` ${label} `;
+    }
+    if (ACTION_LINK_KEYWORDS.test(label) && href.length <= 600) {
+      return `\n${label}: ${href}\n`;
+    }
+    if (href.length <= 80 && !/unsubscribe|privacy|terms|preferences|opt[-_]?out/i.test(href + ' ' + label)) {
+      return ` ${label} (${href}) `;
+    }
+    return ` ${label} `;
+  });
+
+  // 3. Convert structural HTML elements into natural line & paragraph breaks
+  s = s
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<hr\b[^>]*\/?>/gi, '\n───────────────\n')
+    .replace(/<li\b[^>]*>/gi, '\n• ')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<\/(td|th)>/gi, '   ')
+    .replace(/<\/?(p|div|section|article|header|footer|main|blockquote|pre|h[1-6]|tr|table|ul|ol)\b[^>]*>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ');
+
+  return normalizeMultiParagraphText(s);
+}
+
+function formatEmailBodyText(detail) {
+  if (detail?.html && String(detail.html).trim()) {
+    const fromHtml = htmlToReadableText(detail.html);
+    if (fromHtml) return fromHtml;
+  }
+  if (detail?.text && String(detail.text).trim()) {
+    return normalizeMultiParagraphText(detail.text);
+  }
+  return '';
 }
 
 function escapeTgHtml(str = '') {
@@ -30,8 +171,64 @@ function escapeTgHtml(str = '') {
     .replace(/>/g, '&gt;');
 }
 
+function escapeAttr(str = '') {
+  return escapeTgHtml(str).replace(/"/g, '&quot;');
+}
+
+/**
+ * Escapes plain text safely for Telegram HTML mode while turning long raw URLs
+ * into sleek 1-line clickable links (`🔗 domain.com/...`) so they never wrap across 8+ lines.
+ */
+function renderChunkAsTelegramHtml(chunk = '', lang = 'vi') {
+  const text = String(chunk || '');
+  if (!text) return '';
+
+  const urlRegex = /https?:\/\/[^\s<>"']+/gi;
+  let out = '';
+  let lastIdx = 0;
+  let match;
+
+  while ((match = urlRegex.exec(text)) !== null) {
+    out += escapeTgHtml(text.slice(lastIdx, match.index));
+
+    let rawUrl = match[0];
+    let trailing = '';
+    const trailMatch = rawUrl.match(/[).,;:!?]+$/);
+    if (trailMatch) {
+      trailing = trailMatch[0];
+      rawUrl = rawUrl.slice(0, -trailing.length);
+    }
+
+    if (rawUrl.length > 68) {
+      try {
+        const parsed = new URL(rawUrl);
+        const host = parsed.hostname.replace(/^www\./i, '');
+        const label = `${bt(lang, 'openLinkLabel')} (${host})`;
+        out += `<a href="${escapeAttr(rawUrl)}">🔗 ${escapeTgHtml(label)}</a>${escapeTgHtml(trailing)}`;
+      } catch {
+        out += escapeTgHtml(match[0]);
+      }
+    } else {
+      out += escapeTgHtml(match[0]);
+    }
+
+    lastIdx = match.index + match[0].length;
+  }
+
+  out += escapeTgHtml(text.slice(lastIdx));
+  return out;
+}
+
+function normalizeEmailCandidate(raw = '') {
+  return stripInvisibleSpacers(raw)
+    .trim()
+    .replace(/^mailto:/i, '')
+    .replace(/^<+|>+$/g, '')
+    .trim();
+}
+
 function truncateStr(str = '', maxLen = 70) {
-  const clean = String(str).replace(/\s+/g, ' ').trim();
+  const clean = stripInvisibleSpacers(decodeHtmlEntities(str)).replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1)}…`;
 }
@@ -47,8 +244,11 @@ function splitBodyIntoChunks(text = '', chunkSize = BODY_CHUNK_CHARS) {
       chunks.push(normalized.slice(cursor));
       break;
     }
-    let splitAt = normalized.lastIndexOf('\n', cursor + chunkSize);
-    if (splitAt <= cursor + Math.floor(chunkSize * 0.5)) {
+    let splitAt = normalized.lastIndexOf('\n\n', cursor + chunkSize);
+    if (splitAt <= cursor + Math.floor(chunkSize * 0.45)) {
+      splitAt = normalized.lastIndexOf('\n', cursor + chunkSize);
+    }
+    if (splitAt <= cursor + Math.floor(chunkSize * 0.45)) {
       splitAt = normalized.lastIndexOf(' ', cursor + chunkSize);
     }
     if (splitAt <= cursor) {
@@ -56,6 +256,9 @@ function splitBodyIntoChunks(text = '', chunkSize = BODY_CHUNK_CHARS) {
     }
     chunks.push(normalized.slice(cursor, splitAt).trim());
     cursor = splitAt + 1;
+    while (cursor < normalized.length && normalized[cursor] === '\n') {
+      cursor += 1;
+    }
   }
   return chunks.length > 0 ? chunks : [''];
 }
@@ -72,6 +275,19 @@ function looksLikeImportPayload(text = '') {
     return true;
   }
   return false;
+}
+
+function formatShortListTime(iso, lang) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(getBotLocale(lang), {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 function formatTelegramTime(iso, lang) {
@@ -114,8 +330,10 @@ export function createTelegramBot({
   function buildMainMenuMarkup(lang) {
     return {
       inline_keyboard: [
-        [{ text: bt(lang, 'btnImportData'), callback_data: 'm:imp' }],
-        [{ text: bt(lang, 'btnLanguage'), callback_data: 'm:lang' }],
+        [
+          { text: bt(lang, 'btnImportData'), callback_data: 'm:imp' },
+          { text: bt(lang, 'btnLanguage'), callback_data: 'm:lang' },
+        ],
       ],
     };
   }
@@ -129,20 +347,20 @@ export function createTelegramBot({
         ],
         [
           { text: bt(lang, 'btnRefresh'), callback_data: `b:${mbRef}:card` },
-          { text: bt(lang, 'btnBack'), callback_data: 'm:home' },
+          { text: bt(lang, 'btnMainMenu'), callback_data: 'm:home' },
         ],
       ],
     };
   }
 
   async function showMainMenu({ chatId, messageId = null, lang }) {
-    const text = `${bt(lang, 'welcomeTitle')}\n\n${bt(lang, 'welcomeBody')}`;
+    const text = `${bt(lang, 'welcomeTitle')}\n${bt(lang, 'welcomeBody')}`;
     const replyMarkup = buildMainMenuMarkup(lang);
     return telegramClient.editOrSend(chatId, messageId, text, { replyMarkup });
   }
 
   async function showImportPrompt({ chatId, messageId = null, lang }) {
-    const text = `${bt(lang, 'importPromptTitle')}\n\n${bt(lang, 'importPromptBody')}`;
+    const text = `${bt(lang, 'importPromptTitle')}\n${bt(lang, 'importPromptBody')}`;
     const replyMarkup = {
       inline_keyboard: [[{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]],
     };
@@ -200,13 +418,12 @@ export function createTelegramBot({
       failed: summary.failedCount,
     });
 
-    // If a single valid account was pasted, attach its Inbox / Junk Mail buttons immediately!
     if (validEmails.length === 1) {
       const mb = await storageInstance.findByEmail(validEmails[0]);
       if (mb) {
         const mbRef = refStore.putMailbox(telegramUserId, mb.id);
         const label = escapeTgHtml(mb.displayEmail || mb.email);
-        const text = `${bt(lang, 'importNotifyTitle')}\n\n${statsText}\n\n${bt(lang, 'mailboxFoundBody', { email: label })}`;
+        const text = `${bt(lang, 'importNotifyTitle')}\n${statsText}\n\n${bt(lang, 'mailboxFoundCard', { email: label })}`;
         return telegramClient.sendMessage(chatId, text, {
           replyMarkup: buildMailboxCardMarkup(lang, mbRef),
         });
@@ -217,11 +434,11 @@ export function createTelegramBot({
     if (validEmails.length > 0) {
       const sample = validEmails
         .slice(0, 8)
-        .map((e) => `  • <code>${escapeTgHtml(e)}</code>`)
+        .map((e, i) => `${i + 1}. <code>${escapeTgHtml(e)}</code>`)
         .join('\n');
       const moreCount = validEmails.length - 8;
-      const moreLine = moreCount > 0 ? `\n  <i>(+${moreCount})</i>` : '';
-      extraBlock = `\n\n${sample}${moreLine}\n${bt(lang, 'importNotifyReady')}`;
+      const moreLine = moreCount > 0 ? `\n<i>… (+${moreCount})</i>` : '';
+      extraBlock = `\n\n${sample}${moreLine}\n\n${bt(lang, 'importNotifyReady')}`;
     } else if (summary.failedLines.length > 0) {
       const firstErr = escapeTgHtml(
         truncateStr(redactSensitive(summary.failedLines[0].error || ''), 120),
@@ -229,7 +446,7 @@ export function createTelegramBot({
       extraBlock = firstErr ? `\n\n⚠️ ${firstErr}` : '';
     }
 
-    const fullText = `${bt(lang, 'importNotifyTitle')}\n\n${statsText}${extraBlock}`;
+    const fullText = `${bt(lang, 'importNotifyTitle')}\n${statsText}${extraBlock}`;
     return telegramClient.sendMessage(chatId, fullText, {
       replyMarkup: buildMainMenuMarkup(lang),
     });
@@ -256,8 +473,10 @@ export function createTelegramBot({
       return telegramClient.editOrSend(chatId, messageId, text, {
         replyMarkup: {
           inline_keyboard: [
-            [{ text: bt(lang, 'btnImportData'), callback_data: 'm:imp' }],
-            [{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }],
+            [
+              { text: bt(lang, 'btnImportData'), callback_data: 'm:imp' },
+              { text: bt(lang, 'btnMainMenu'), callback_data: 'm:home' },
+            ],
           ],
         },
       });
@@ -265,7 +484,7 @@ export function createTelegramBot({
 
     const mbRef = refStore.putMailbox(telegramUserId, mb.id);
     const label = escapeTgHtml(mb.displayEmail || mb.email);
-    const text = `${bt(lang, 'mailboxFoundTitle')}\n\n${bt(lang, 'mailboxFoundBody', { email: label })}`;
+    const text = `${bt(lang, 'mailboxFoundTitle')}\n${bt(lang, 'mailboxFoundCard', { email: label })}`;
     return telegramClient.editOrSend(chatId, messageId, text, {
       replyMarkup: buildMailboxCardMarkup(lang, mbRef),
     });
@@ -278,13 +497,13 @@ export function createTelegramBot({
     if (!mb) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
         replyMarkup: {
-          inline_keyboard: [[{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]],
+          inline_keyboard: [[{ text: bt(lang, 'btnMainMenu'), callback_data: 'm:home' }]],
         },
       });
     }
 
     const label = escapeTgHtml(mb.displayEmail || mb.email);
-    const text = `${bt(lang, 'mailboxFoundTitle')}\n\n${bt(lang, 'mailboxFoundBody', { email: label })}`;
+    const text = `${bt(lang, 'mailboxFoundTitle')}\n${bt(lang, 'mailboxFoundCard', { email: label })}`;
     return telegramClient.editOrSend(chatId, messageId, text, {
       replyMarkup: buildMailboxCardMarkup(lang, mbRef),
     });
@@ -305,7 +524,7 @@ export function createTelegramBot({
     if (!mb) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
         replyMarkup: {
-          inline_keyboard: [[{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]],
+          inline_keyboard: [[{ text: bt(lang, 'btnMainMenu'), callback_data: 'm:home' }]],
         },
       });
     }
@@ -313,7 +532,10 @@ export function createTelegramBot({
     const safePage = Math.max(1, Number(page) || 1);
     const folder = mode === 'jk' ? 'junk' : 'inbox';
     const titleKey = mode === 'jk' ? 'folderJunkTitle' : 'folderInboxTitle';
+    const otherMode = mode === 'jk' ? 'in' : 'jk';
+    const switchLabelKey = mode === 'jk' ? 'btnSwitchInbox' : 'btnSwitchJunk';
     const currentListCb = `b:${mbRef}:${mode}:${safePage}`;
+    const switchFolderCb = `b:${mbRef}:${otherMode}:1`;
     const backToCardCb = `b:${mbRef}:card`;
 
     try {
@@ -326,33 +548,60 @@ export function createTelegramBot({
       });
 
       const messages = (data.messages || []).slice(0, PAGE_SIZE);
-      const lines = [
-        `${bt(lang, titleKey)} — <code>${escapeTgHtml(mb.displayEmail || mb.email)}</code>`,
-        `<i>${escapeTgHtml(bt(lang, 'pageInfo', { page: safePage }))}</i>`,
-        '',
-      ];
+      const totalNum = typeof data.total === 'number' ? data.total : null;
+      const totalPages =
+        totalNum !== null && totalNum > 0 ? Math.max(1, Math.ceil(totalNum / PAGE_SIZE)) : null;
 
+      const metaParts = [];
+      if (totalNum !== null) {
+        metaParts.push(bt(lang, 'folderTotalLabel', { total: totalNum }));
+      }
+      metaParts.push(
+        totalPages
+          ? bt(lang, 'pageOfTotal', { page: safePage, totalPages })
+          : bt(lang, 'pageInfo', { page: safePage }),
+      );
+
+      const headerBlock = [
+        bt(lang, titleKey),
+        `📧 <code>${escapeTgHtml(mb.displayEmail || mb.email)}</code>`,
+        `📊 ${metaParts.join('  ·  ')}`,
+        DIVIDER,
+      ].join('\n');
+
+      const itemBlocks = [];
       const itemButtons = [];
 
       if (messages.length === 0) {
-        lines.push(bt(lang, 'emptyFolder'));
+        itemBlocks.push(bt(lang, 'emptyFolder'));
       } else {
         messages.forEach((msg, idx) => {
           const num = idx + 1;
-          const dot = msg.isRead ? '⚪' : '🔵';
+          const statusDot = msg.isRead ? '⚪' : '🔵';
+          const attachIcon = msg.hasAttachments ? '📎 ' : '';
           const sender = truncateStr(
             msg.from?.name || msg.from?.address || bt(lang, 'detailUnknownSender'),
-            36,
+            30,
           );
-          const subject = truncateStr(msg.subject || bt(lang, 'detailNoSubject'), 68);
-          const timeStr = formatTelegramTime(msg.date, lang);
-          const otpBadge = msg.otpCodes?.[0]
-            ? ` · 🔑 <code>${escapeTgHtml(msg.otpCodes[0])}</code>`
-            : '';
+          const subject = truncateStr(msg.subject || bt(lang, 'detailNoSubject'), 62);
+          const timeStr = formatShortListTime(msg.date, lang);
+          const firstOtp = msg.otpCodes?.[0] || '';
+          const snippet = !firstOtp ? truncateStr(msg.preview || '', 56) : '';
 
-          lines.push(
-            `<b>${num}.</b> ${dot} <b>${escapeTgHtml(subject)}</b>\n    👤 ${escapeTgHtml(sender)}${timeStr ? ` · 🕒 ${escapeTgHtml(timeStr)}` : ''}${otpBadge}`,
-          );
+          const rowLines = [
+            `<b>${num}.</b> ${statusDot} ${attachIcon}<b>${escapeTgHtml(subject)}</b>`,
+            `   👤 ${escapeTgHtml(sender)}${timeStr ? `  ·  <i>${escapeTgHtml(timeStr)}</i>` : ''}`,
+          ];
+
+          if (firstOtp) {
+            rowLines.push(
+              `   🔑 OTP: <code>${escapeTgHtml(firstOtp)}</code> <i>(${escapeTgHtml(bt(lang, 'otpCopyHint'))})</i>`,
+            );
+          } else if (snippet) {
+            rowLines.push(`   💬 <i>${escapeTgHtml(snippet)}</i>`);
+          }
+
+          itemBlocks.push(rowLines.join('\n'));
 
           const shortRef = refStore.put(telegramUserId, {
             mailboxId: mb.id,
@@ -361,13 +610,15 @@ export function createTelegramBot({
             backData: currentListCb,
           });
           itemButtons.push({
-            text: `📧 ${num}`,
+            text: firstOtp ? `🔑 ${num}` : `📩 ${num}`,
             callback_data: `v:${shortRef}`,
           });
         });
-
-        lines.push(`\n<i>${escapeTgHtml(bt(lang, 'selectEmailHint'))}</i>`);
       }
+
+      const footerHint =
+        messages.length > 0 ? `\n${DIVIDER}\n${bt(lang, 'selectEmailHint')}` : '';
+      const fullListText = `${headerBlock}\n\n${itemBlocks.join('\n\n')}${footerHint}`;
 
       const keyboard = [];
       if (itemButtons.length > 0) {
@@ -389,9 +640,12 @@ export function createTelegramBot({
         });
       }
       keyboard.push(navRow);
-      keyboard.push([{ text: bt(lang, 'btnBack'), callback_data: backToCardCb }]);
+      keyboard.push([
+        { text: bt(lang, switchLabelKey), callback_data: switchFolderCb },
+        { text: bt(lang, 'btnBack'), callback_data: backToCardCb },
+      ]);
 
-      return telegramClient.editOrSend(chatId, messageId, lines.join('\n'), {
+      return telegramClient.editOrSend(chatId, messageId, fullListText, {
         replyMarkup: { inline_keyboard: keyboard },
       });
     } catch (err) {
@@ -424,7 +678,7 @@ export function createTelegramBot({
     if (!ref) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
         replyMarkup: {
-          inline_keyboard: [[{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]],
+          inline_keyboard: [[{ text: bt(lang, 'btnMainMenu'), callback_data: 'm:home' }]],
         },
       });
     }
@@ -433,7 +687,7 @@ export function createTelegramBot({
     if (!mb) {
       return telegramClient.editOrSend(chatId, messageId, bt(lang, 'errMessageExpired'), {
         replyMarkup: {
-          inline_keyboard: [[{ text: bt(lang, 'btnBack'), callback_data: 'm:home' }]],
+          inline_keyboard: [[{ text: bt(lang, 'btnMainMenu'), callback_data: 'm:home' }]],
         },
       });
     }
@@ -445,35 +699,65 @@ export function createTelegramBot({
         storageInstance,
       });
 
-      const fromStr = detail.from?.name
-        ? `${detail.from.name} <${detail.from.address}>`
-        : detail.from?.address || bt(lang, 'detailUnknownSender');
-      const subjectStr = detail.subject || bt(lang, 'detailNoSubject');
+      const fromStr =
+        detail.from?.name && detail.from?.address && detail.from.name !== detail.from.address
+          ? `${detail.from.name} <${detail.from.address}>`
+          : detail.from?.address || detail.from?.name || bt(lang, 'detailUnknownSender');
+      const subjectStr =
+        stripInvisibleSpacers(decodeHtmlEntities(detail.subject || '')).trim() ||
+        bt(lang, 'detailNoSubject');
       const dateStr = formatTelegramTime(detail.date, lang);
-      const rawBody = detail.text || stripHtml(detail.html) || bt(lang, 'detailEmptyBody');
-      const chunks = splitBodyIntoChunks(rawBody, BODY_CHUNK_CHARS);
+      const mailboxLabel = mb.displayEmail || mb.email;
+
+      const cleanBody = formatEmailBodyText(detail) || bt(lang, 'detailEmptyBody');
+      const chunks = splitBodyIntoChunks(cleanBody, BODY_CHUNK_CHARS);
       const totalParts = chunks.length;
       const safePart = Math.min(Math.max(1, Number(part) || 1), totalParts);
 
-      const headerLines = [
-        `📧 <b>${escapeTgHtml(subjectStr)}</b>`,
+      const metaLines = [
         `👤 <b>${escapeTgHtml(bt(lang, 'detailFrom'))}:</b> ${escapeTgHtml(fromStr)}`,
+        `📥 <b>${escapeTgHtml(bt(lang, 'detailTo'))}:</b> <code>${escapeTgHtml(mailboxLabel)}</code>`,
       ];
       if (dateStr) {
-        headerLines.push(
+        metaLines.push(
           `🕒 <b>${escapeTgHtml(bt(lang, 'detailTime'))}:</b> ${escapeTgHtml(dateStr)}`,
         );
       }
-      if (detail.otpCodes?.length > 0) {
-        const otpHtml = detail.otpCodes.map((c) => `<code>${escapeTgHtml(c)}</code>`).join('  ');
-        headerLines.push(`🔑 <b>${escapeTgHtml(bt(lang, 'detailOtp'))}:</b> ${otpHtml}`);
-      }
-      if (totalParts > 1) {
-        headerLines.push(bt(lang, 'detailPartInfo', { part: safePart, totalParts }));
+      if (detail.attachments?.length > 0) {
+        const attNames = detail.attachments
+          .slice(0, 3)
+          .map((a) => escapeTgHtml(a.filename || 'file'))
+          .join(', ');
+        metaLines.push(
+          `📎 <b>${escapeTgHtml(bt(lang, 'detailAttachments'))}:</b> ${attNames}`,
+        );
       }
 
-      const bodyHtml = escapeTgHtml(chunks[safePart - 1] || bt(lang, 'detailEmptyBody'));
-      const fullText = `${headerLines.join('\n')}\n\n${bodyHtml}`;
+      const topBlocks = [
+        `📨 <b>${escapeTgHtml(subjectStr)}</b>`,
+        `<blockquote>${metaLines.join('\n')}</blockquote>`,
+      ];
+
+      if (detail.otpCodes?.length > 0) {
+        const otpHtml = detail.otpCodes
+          .map((c) => `<code>${escapeTgHtml(c)}</code>`)
+          .join('   ');
+        topBlocks.push(
+          `🔑 <b>${escapeTgHtml(bt(lang, 'detailOtp'))}:</b>  ${otpHtml}  <i>(${escapeTgHtml(bt(lang, 'otpCopyHint'))})</i>`,
+        );
+      }
+
+      if (totalParts > 1) {
+        topBlocks.push(bt(lang, 'detailPartInfo', { part: safePart, totalParts }));
+      }
+
+      topBlocks.push(DIVIDER);
+
+      const bodyHtml = renderChunkAsTelegramHtml(
+        chunks[safePart - 1] || bt(lang, 'detailEmptyBody'),
+        lang,
+      );
+      const fullText = `${topBlocks.join('\n')}\n\n${bodyHtml}`;
 
       const keyboard = [];
       if (totalParts > 1) {
@@ -567,7 +851,6 @@ export function createTelegramBot({
       return;
     }
 
-    // 1. Direct .txt / .csv file upload in Telegram chat
     if (msg.document?.file_id) {
       const fileName = String(msg.document.file_name || '').toLowerCase();
       const mimeType = String(msg.document.mime_type || '').toLowerCase();
@@ -589,7 +872,6 @@ export function createTelegramBot({
       return;
     }
 
-    // 2. Slash commands (/start, /menu, /import [optional lines], /lang)
     if (rawText.startsWith('/')) {
       const firstToken = rawText.split(/\s+/)[0];
       const cmd = firstToken.split('@')[0].toLowerCase();
@@ -619,13 +901,11 @@ export function createTelegramBot({
       }
     }
 
-    // 3. Direct token paste in chat (single or multiline email|password|refresh_token|client_id)
     if (looksLikeImportPayload(rawText)) {
       await handleDirectImport({ telegramUserId, chatId, lang, rawText });
       return;
     }
 
-    // 4. Direct email lookup when user sends an email address
     const emailCandidate = normalizeEmailCandidate(rawText);
     if (EMAIL_ONLY_REGEX.test(emailCandidate)) {
       await handleEmailLookup({
@@ -699,7 +979,6 @@ export function createTelegramBot({
       return;
     }
 
-    // Mailbox card & folder actions: b:<mbRef>:card | b:<mbRef>:in:<page> | b:<mbRef>:jk:<page>
     if (data.startsWith('b:')) {
       const parts = data.split(':');
       const mbRef = parts[1];
@@ -786,11 +1065,11 @@ export function createTelegramBot({
 
     const sampleEmails = summary.createdEmails
       .slice(0, 5)
-      .map((e) => `  • <code>${escapeTgHtml(e)}</code>`)
+      .map((e, i) => `${i + 1}. <code>${escapeTgHtml(e)}</code>`)
       .join('\n');
     const sampleBlock = sampleEmails ? `\n\n${sampleEmails}` : '';
 
-    const fullText = `${bt(lang, 'importNotifyTitle')}\n\n${statsText}${sampleBlock}\n${bt(lang, 'importNotifyReady')}`;
+    const fullText = `${bt(lang, 'importNotifyTitle')}\n${statsText}${sampleBlock}\n\n${bt(lang, 'importNotifyReady')}`;
     await telegramClient.sendMessage(chatId, fullText, {
       replyMarkup: buildMainMenuMarkup(lang),
     });
