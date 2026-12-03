@@ -333,3 +333,46 @@ test('normalizes Render base64 webhook secret for Telegram API and avoids cross-
   const graphToken = await getAccessToken(dummyMailbox, 'graph');
   assert.equal(graphToken.accessToken, 'valid_graph_access_token');
 });
+
+test('allows Telegram lookup of Website-imported mailboxes in production even when ADMIN_PASSWORD is empty, once Telegram ID is granted', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mbx-nopass-prod-'));
+  const prevProd = config.isProduction;
+  const prevPass = config.adminPassword;
+  config.isProduction = true;
+  config.adminPassword = '';
+
+  const store = new MailboxStorage({
+    filePath: path.join(tmpDir, 'mailboxes.json'),
+    secret: 'nopass-prod-secret-key-1234567890!!',
+  });
+  const { app } = createApp({ storageInstance: store });
+
+  t.after(async () => {
+    config.isProduction = prevProd;
+    config.adminPassword = prevPass;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const homeRes = await invokeApp(app, '/');
+  const webCookie = extractCookies(homeRes);
+
+  // Import on Website without ADMIN_PASSWORD (ownerId = web:<sessionId>) and grant to Telegram ID 666777
+  const impRes = await invokeApp(app, '/api/mailboxes/import', {
+    method: 'POST',
+    headers: { Cookie: webCookie, 'X-Requested-With': 'XMLHttpRequest' },
+    body: {
+      rawText: `MckagueTest@outlook.com|pw|${DUMMY_TOKEN_A}|${CLIENT_ID}`,
+      grantedTelegramIds: '666777',
+    },
+  });
+  assert.equal(impRes.status, 201);
+
+  // Granted Telegram user 666777 MUST find it
+  const found = await store.findAccessibleByEmailForTelegram('MckagueTest@outlook.com', '666777');
+  assert.ok(found);
+  assert.equal(found.email, 'mckaguetest@outlook.com');
+
+  // Ungranted Telegram user 999000 MUST NOT find it
+  const notFound = await store.findAccessibleByEmailForTelegram('MckagueTest@outlook.com', '999000');
+  assert.equal(notFound, null);
+});

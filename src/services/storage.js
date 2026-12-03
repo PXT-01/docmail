@@ -384,7 +384,11 @@ class MailboxStorage {
       return true;
     }
 
-    if (mb.ownerId === ADMIN_OWNER_ID) {
+    const isWebOrAdminOwned =
+      mb.ownerId === ADMIN_OWNER_ID ||
+      (typeof mb.ownerId === 'string' && mb.ownerId.startsWith('web:'));
+
+    if (isWebOrAdminOwned) {
       if (Array.isArray(mb.grantedTelegramIds) && mb.grantedTelegramIds.includes(uid)) {
         return true;
       }
