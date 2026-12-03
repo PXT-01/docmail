@@ -12,23 +12,15 @@ function resolveMasterSecret(explicitSecret) {
   if (explicitSecret) return explicitSecret;
   if (config.storageSecret) return config.storageSecret;
 
-  // Fallback derivation if other secrets exist
-  const envComposite = [
-    config.telegramBotToken,
-    config.msClientSecret,
-    config.telegramWebhookSecret,
-  ]
-    .filter(Boolean)
-    .join(':');
-
-  if (envComposite.length >= 20) {
+  // Fallback derivation if STORAGE_SECRET was omitted (use stable TELEGRAM_BOT_TOKEN so rotating webhook secret won't break decryption)
+  if (config.telegramBotToken && config.telegramBotToken.length >= 20) {
     if (!warnedMissingSecret) {
       warnedMissingSecret = true;
       logger.warn(
-        '[security] STORAGE_SECRET chưa được đặt riêng — đang dẫn xuất khóa mã hóa từ biến môi trường. Khuyến nghị đặt STORAGE_SECRET >= 32 ký tự!',
+        '[security] STORAGE_SECRET chưa được đặt riêng — đang dẫn xuất khóa mã hóa từ TELEGRAM_BOT_TOKEN. Khuyến nghị đặt STORAGE_SECRET cố định (>= 32 ký tự) trước khi chạy production!',
       );
     }
-    return `derived:${envComposite}`;
+    return `derived:${config.telegramBotToken}`;
   }
 
   if (cachedAutoSecret) return cachedAutoSecret;

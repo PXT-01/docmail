@@ -77,9 +77,9 @@ outlook-token-mail-reader/
 
 ### Bước 2: Tạo kho lưu trữ miễn phí không mất dữ liệu khi Redeploy (Khuyến nghị cho Render Free)
 1. Đăng ký miễn phí tại [Upstash Console](https://console.upstash.com/) (không cần thẻ tín dụng) → nhấn **Create Database** (Redis).
-2. Kéo xuống mục **REST API**, copy 2 giá trị:
+2. Kéo xuống mục **REST API**, chọn tab **`.env`** (mặc định **Standard / Read-Write**, **không** chọn tab *Read-Only*) và copy 2 giá trị:
    - `UPSTASH_REDIS_REST_URL`
-   - `UPSTASH_REDIS_REST_TOKEN`
+   - `UPSTASH_REDIS_REST_TOKEN` *(bắt buộc dùng token có quyền ghi Read-Write)*
 
 ### Bước 3: Biến môi trường (`.env`)
 
@@ -134,5 +134,11 @@ npm test
    - `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` *(để dữ liệu không bao giờ mất khi redeploy)*
    - `STORAGE_SECRET` & `TELEGRAM_WEBHOOK_SECRET` *(nếu dùng Blueprint `render.yaml`, Render sẽ tự sinh sẵn)*
 4. Sau khi Deploy xong:
+   - Hệ thống tự động lấy `RENDER_EXTERNAL_URL` và đăng ký Telegram Webhook tại `https://<ten-app>.onrender.com/telegram/webhook`.
    - Mở `https://<ten-app>.onrender.com`, đăng nhập bằng `ADMIN_PASSWORD`, import tài khoản và bấm biểu tượng **Phân quyền Telegram** trên tài khoản để điền `Telegram User ID` của khách hàng.
    - Khách hàng mở Telegram Bot, gửi địa chỉ email vào chat là đọc được ngay **Inbox / Junk Mail**!
+
+### Lưu ý vận hành Production trên Render Free
+- **Giữ cố định `STORAGE_SECRET`**: Mọi token lưu trên Upstash Redis được mã hóa bằng `STORAGE_SECRET`. Không thay đổi giá trị biến này sau khi đã import dữ liệu để tránh không giải mã được dữ liệu cũ.
+- **Trạng thái ngủ (Cold Start) của Render Free**: Gói miễn phí của Render sẽ tạm ngủ sau 15 phút không có truy cập (tin nhắn đầu tiên đánh thức bot có thể mất ~15–20 giây, các thao tác sau đó phản hồi tức thì). Nếu muốn bot luôn phản hồi dưới 1 giây 24/7, bạn có thể dùng dịch vụ miễn phí như [cron-job.org](https://cron-job.org) hoặc UptimeRobot gọi `GET https://<ten-app>.onrender.com/api/health` mỗi 10–14 phút.
+- **Nếu mạng hosting chặn cổng IMAP `993`**: Đặt `IMAP_ENABLED=false` để hệ thống chỉ chạy thuần qua Microsoft Graph API (`HTTPS 443`).

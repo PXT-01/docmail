@@ -22,8 +22,8 @@ const SCOPE_PROFILES = {
   ],
   auto: [
     null,
-    'https://outlook.office.com/IMAP.AccessAsUser.All offline_access',
     'https://graph.microsoft.com/Mail.Read offline_access',
+    'https://outlook.office.com/IMAP.AccessAsUser.All offline_access',
   ],
 };
 
@@ -56,13 +56,53 @@ export function clearTokenCache(mailboxId) {
 
 function inferProtocolFromScope(scopeStr = '') {
   const lower = String(scopeStr).toLowerCase();
-  if (lower.includes('imap.accessasuser.all') || lower.includes('outlook.office.com')) {
+  const hasGraph =
+    lower.includes('graph.microsoft.com') ||
+    /(^|\s)mail\.read(\s|$)/.test(lower);
+  const hasImap =
+    lower.includes('imap.accessasuser.all') || lower.includes('outlook.office.com');
+
+  // Prefer Graph over HTTPS 443 when supported (faster & cloud-friendly), else IMAP
+  if (hasGraph && (!hasImap || !config.imapEnabled || config.isProduction)) {
+    return 'graph';
+  }
+  if (hasImap && config.imapEnabled) {
     return 'imap';
   }
-  if (lower.includes('graph.microsoft.com') || lower.includes('mail.read')) {
+  if (hasGraph) {
     return 'graph';
   }
   return null;
+}
+
+function isScopeCompatibleWithProtocol(grantedScope = '', targetProtocol = 'auto') {
+  if (targetProtocol === 'auto' || !grantedScope) return true;
+  const lower = String(grantedScope).toLowerCase();
+
+  if (targetProtocol === 'graph') {
+    // Reject tokens explicitly scoped ONLY to outlook.office.com IMAP without Graph Mail.Read
+    if (
+      (lower.includes('outlook.office.com') || lower.includes('imap.accessasuser.all')) &&
+      !lower.includes('graph.microsoft.com')
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (targetProtocol === 'imap') {
+    // Reject tokens explicitly scoped ONLY to graph.microsoft.com without IMAP
+    if (
+      lower.includes('graph.microsoft.com') &&
+      !lower.includes('imap.accessasuser.all') &&
+      !lower.includes('outlook.office.com')
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  return true;
 }
 
 async function requestToken(endpoint, { clientId, clientSecret, refreshToken, scope }) {
@@ -114,10 +154,6 @@ async function requestToken(endpoint, { clientId, clientSecret, refreshToken, sc
   }
 }
 
-/**
- * Exchange refresh_token for an access_token.
- * Supports both official Azure OAuth2 apps (with optional client_secret) and token-imported accounts.
- */
 export async function getAccessToken(
   mailbox,
   targetProtocol = 'auto',
@@ -167,6 +203,14 @@ export async function getAccessToken(
           refresh_token: newRefreshToken,
         } = result.data;
 
+        if (!isScopeCompatibleWithProtocol(grantedScope || scope || '', effectiveProtocol)) {
+          lastError = {
+            errorCode: 'incompatible_scope',
+            errorMessage: `Token không hỗ trợ giao thức ${effectiveProtocol.toUpperCase()}`,
+          };
+          continue;
+        }
+
         if (newRefreshToken && newRefreshToken !== mailbox.refreshToken) {
           mailbox.refreshToken = newRefreshToken;
           await storageInstance
@@ -196,13 +240,6 @@ export async function getAccessToken(
       }
 
       lastError = result;
-      const isScopeError =
-        result.errorCode === 'invalid_scope' ||
-        result.errorCode === 'consent_required' ||
-        result.errorCode === 'interaction_required';
-      if (isScopeError) {
-        break;
-      }
     }
   }
 

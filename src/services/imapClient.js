@@ -21,6 +21,41 @@ function createImapClient(email, accessToken) {
   });
 }
 
+function normalizeImapError(err) {
+  if (!err) return new Error('Lỗi kết nối IMAP không xác định');
+
+  if (err.authenticationFailed || err.serverResponseCode === 'AUTHENTICATIONFAILED') {
+    const detail = err.responseText || err.message || 'AUTHENTICATE failed';
+    const authErr = new Error(`Xác thực IMAP XOAUTH2 thất bại (${detail})`);
+    authErr.status = 401;
+    authErr.code = 'imap_auth_failed';
+    return authErr;
+  }
+
+  if (
+    err.code === 'ETIMEDOUT' ||
+    err.code === 'ECONNREFUSED' ||
+    err.code === 'ENETUNREACH' ||
+    err.code === 'EHOSTUNREACH' ||
+    /timeout/i.test(err.message || '')
+  ) {
+    const netErr = new Error(
+      `Không thể kết nối IMAP ${config.imapHost}:${config.imapPort} (${err.code || err.message})`,
+    );
+    netErr.status = 504;
+    netErr.code = err.code || 'imap_network_error';
+    return netErr;
+  }
+
+  if (err.responseText && err.message === 'Command failed') {
+    const cmdErr = new Error(`IMAP lỗi: ${err.responseText}`);
+    cmdErr.code = err.serverResponseCode || 'imap_command_failed';
+    return cmdErr;
+  }
+
+  return err;
+}
+
 async function withImapClient(email, accessToken, fn) {
   const client = createImapClient(email, accessToken);
   client.on('error', () => {
@@ -30,6 +65,8 @@ async function withImapClient(email, accessToken, fn) {
   try {
     await client.connect();
     return await fn(client);
+  } catch (err) {
+    throw normalizeImapError(err);
   } finally {
     try {
       if (client.usable) {

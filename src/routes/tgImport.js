@@ -438,6 +438,14 @@ export function createTelegramImportRouter({
         rawText,
       );
 
+      if (
+        summary.createdCount === 0 &&
+        summary.duplicateCount === 0 &&
+        summary.failedCount === 0
+      ) {
+        return res.status(400).json({ error: 'Vui lòng dán ít nhất 1 dòng dữ liệu tài khoản.' });
+      }
+
       // Clear cached access tokens for any updated emails of this customer
       for (const email of [...summary.createdEmails, ...summary.duplicateEmails]) {
         clearTokenCache(generateMailboxId(`tg:${session.telegramUserId}`, email));
@@ -459,7 +467,11 @@ export function createTelegramImportRouter({
       return res.json({ ok: true, ...summary });
     } catch (err) {
       logger.error('[tg-import] Customer import failed:', err);
-      return res.status(500).json({ error: redactSensitive(err.message) });
+      const status = Number(err.status) >= 400 && Number(err.status) < 600 ? err.status : 500;
+      return res.status(status).json({
+        error: redactSensitive(err.message),
+        code: err.code || 'import_failed',
+      });
     }
   });
 

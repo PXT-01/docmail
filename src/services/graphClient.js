@@ -36,6 +36,14 @@ async function graphFetchUrl(accessToken, fullUrl) {
       throw err;
     }
     return data;
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      const timeoutErr = new Error('Timeout kết nối tới Microsoft Graph API');
+      timeoutErr.code = 'graph_timeout';
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
   }

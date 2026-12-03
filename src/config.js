@@ -15,13 +15,33 @@ function parseIdList(raw = '') {
     .filter((s) => /^\d+$/.test(s));
 }
 
+/**
+ * Telegram setWebhook strictly requires secret_token to match /^[A-Za-z0-9_-]{1,256}$/.
+ * Render's generateValue: true produces base64 strings that may include '+', '/', or '='.
+ * Normalizing those characters ensures both setWebhook and webhook verification succeed reliably.
+ */
+export function normalizeWebhookSecret(raw = '') {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 256);
+}
+
 const port = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
 const defaultHost = isProduction ? '0.0.0.0' : '127.0.0.1';
 
-const publicUrl = cleanUrl(
-  process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://127.0.0.1:${port}`,
-);
+const rawPublicUrl = cleanUrl(process.env.PUBLIC_URL || '');
+const renderExternalUrl = cleanUrl(process.env.RENDER_EXTERNAL_URL || '');
+const isLocalUrl = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(rawPublicUrl);
+
+const publicUrl =
+  rawPublicUrl && !(isLocalUrl && renderExternalUrl)
+    ? rawPublicUrl
+    : renderExternalUrl || rawPublicUrl || `http://127.0.0.1:${port}`;
 
 const appModeRaw = (process.env.APP_MODE || 'both').toLowerCase();
 const appMode = ['both', 'web', 'bot'].includes(appModeRaw) ? appModeRaw : 'both';
@@ -44,7 +64,7 @@ export const config = {
   fallbackTmpDir: path.join(os.tmpdir(), 'outlook-token-mail-reader'),
   storageSecret: process.env.STORAGE_SECRET || '',
   kvRestApiUrl: cleanUrl(process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || ''),
-  kvRestApiToken: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '',
+  kvRestApiToken: (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim(),
 
   // Admin Web Password / API Key (protects Admin Web UI & API on public hosting)
   adminPassword: (process.env.ADMIN_PASSWORD || process.env.WEB_API_KEY || '').trim(),
@@ -74,7 +94,7 @@ export const config = {
 
   // Telegram Bot configuration
   telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
-  telegramWebhookSecret: (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim(),
+  telegramWebhookSecret: normalizeWebhookSecret(process.env.TELEGRAM_WEBHOOK_SECRET || ''),
   telegramWebhookPath: process.env.TELEGRAM_WEBHOOK_PATH || '/telegram/webhook',
   telegramMode: (process.env.TELEGRAM_MODE || 'webhook').toLowerCase(), // 'webhook' | 'polling'
   telegramAutoSetWebhook: process.env.TELEGRAM_AUTO_SET_WEBHOOK !== 'false',

@@ -11,7 +11,16 @@ import { createCustomerImportSession } from './importSession.js';
 
 const PAGE_SIZE = 5;
 const BODY_CHUNK_CHARS = 2600;
-const EMAIL_ONLY_REGEX = /^[^\s@|]+@[^\s@|]+\.[^\s@|]+$/i;
+const EMAIL_ONLY_REGEX = /^[^\s@|<>]+@[^\s@|<>]+\.[^\s@|<>]+$/i;
+
+function normalizeEmailCandidate(raw = '') {
+  return String(raw || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^mailto:/i, '')
+    .replace(/^<+|>+$/g, '')
+    .trim();
+}
 
 function escapeTgHtml(str = '') {
   return String(str)
@@ -165,10 +174,21 @@ export function createTelegramBot({
   }
 
   async function handleEmailLookup({ telegramUserId, chatId, messageId = null, lang, emailQuery }) {
-    const mb = await storageInstance.findAccessibleByEmailForTelegram(
-      emailQuery,
-      telegramUserId,
-    );
+    let mb;
+    try {
+      mb = await storageInstance.findAccessibleByEmailForTelegram(
+        emailQuery,
+        telegramUserId,
+      );
+    } catch (err) {
+      logger.error('[telegram] Storage lookup error:', err);
+      const errText = bt(lang, 'errFetchMail', {
+        reason: escapeTgHtml(truncateStr(redactSensitive(err.message), 120)),
+      });
+      return telegramClient.editOrSend(chatId, messageId, errText, {
+        replyMarkup: buildMainMenuMarkup(lang),
+      });
+    }
 
     if (!mb) {
       const text = bt(lang, 'mailboxNotFound', {
@@ -473,12 +493,13 @@ export function createTelegramBot({
     }
 
     // Direct email lookup when user sends an email address!
-    if (EMAIL_ONLY_REGEX.test(rawText)) {
+    const emailCandidate = normalizeEmailCandidate(rawText);
+    if (EMAIL_ONLY_REGEX.test(emailCandidate)) {
       await handleEmailLookup({
         telegramUserId,
         chatId,
         lang,
-        emailQuery: rawText,
+        emailQuery: emailCandidate,
       });
       return;
     }
