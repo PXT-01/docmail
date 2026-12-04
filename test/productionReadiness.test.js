@@ -131,7 +131,7 @@ test('Redis write failure rejects Web & Telegram direct imports, rolls back memo
     },
   });
   assert.ok(await store.findByEmail('tgok@hotmail.com'));
-  assert.ok(sentTelegramMessages[1].text.includes('Thành công: <b>1</b>'));
+  assert.ok(sentTelegramMessages[1].text.includes('Mới: <b>1</b>'));
 });
 
 test('Redis transient read failure on cold start never overwrites existing Redis data with empty state', async (t) => {

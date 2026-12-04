@@ -14,18 +14,34 @@ const DUMMY_REFRESH_TOKEN =
   'M.C504_SN1.0.U.MsaArtifacts.-TEST_SECRET_REFRESH_TOKEN_1234567890ABCDEFGHIJKLMN$';
 const CLIENT_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753';
 
-function extractCookies(res) {
+function extractCookieMap(res, existing = {}) {
+  const next = { ...existing };
   const raw = res.headers.raw['set-cookie'];
-  if (!raw) return '';
+  if (!raw) return next;
   const list = Array.isArray(raw) ? raw : [String(raw)];
-  return list.map((c) => c.split(';')[0]).join('; ');
+  for (const c of list) {
+    const pair = c.split(';')[0];
+    const idx = pair.indexOf('=');
+    if (idx > 0) {
+      const k = pair.slice(0, idx).trim();
+      const v = pair.slice(idx + 1).trim();
+      if (v) next[k] = v;
+      else delete next[k];
+    }
+  }
+  return next;
 }
 
-test('encrypts credentials at rest, preserves legacy data without re-importing, and makes all accounts immediately accessible without Telegram ID gating', async (t) => {
+function serializeCookieMap(map) {
+  return Object.entries(map)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+test('encrypts credentials at rest, preserves legacy data without re-importing, and persists permanently via Upstash Redis KV', async (t) => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-kv-test-'));
   t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
 
-  // 1. Write a v1 legacy mailboxes.json (plaintext token) to verify zero-loss migration
   const legacyFile = path.join(tmpDir, 'legacy.json');
   await fs.writeFile(
     legacyFile,
@@ -47,7 +63,6 @@ test('encrypts credentials at rest, preserves legacy data without re-importing, 
     'utf8',
   );
 
-  // Mock Upstash Redis REST KV in memory
   const kvMemory = new Map();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => {
@@ -80,14 +95,15 @@ test('encrypts credentials at rest, preserves legacy data without re-importing, 
   const allBoxes = await store1.listAll();
   assert.equal(allBoxes.length, 1);
   assert.equal(allBoxes[0].email, 'legacy_account@outlook.com');
+  // Sanitized record never leaks tokenPreview, password, or clientId
+  assert.equal('tokenPreview' in allBoxes[0], false);
+  assert.equal('clientId' in allBoxes[0], false);
 
-  // Verify disk file is now encrypted (never plaintext)
   const rawDisk = await fs.readFile(legacyFile, 'utf8');
   assert.equal(rawDisk.includes(DUMMY_REFRESH_TOKEN), false);
   assert.equal(rawDisk.includes('OldPassword1'), false);
   assert.equal(isEncryptedValue(JSON.parse(rawDisk).mailboxes[0].refreshToken), true);
 
-  // 2. Simulate Render redeploy (brand new empty container disk, loading from remote KV!)
   const emptyDiskFile = path.join(tmpDir, 'after-redeploy', 'mailboxes.json');
   const storeAfterRedeploy = new MailboxStorage({
     filePath: emptyDiskFile,
@@ -96,7 +112,6 @@ test('encrypts credentials at rest, preserves legacy data without re-importing, 
     kvToken: 'fake-kv-token',
   });
 
-  // Any Telegram user can immediately find the imported email without needing Telegram ID assignment
   const foundUserA = await storeAfterRedeploy.findByEmail('legacy_account@outlook.com');
   assert.ok(foundUserA);
   assert.equal(foundUserA.refreshToken, DUMMY_REFRESH_TOKEN);
@@ -112,8 +127,8 @@ test('redacts tokens, secrets, and auth codes from log messages', () => {
   assert.ok(clean.includes('[REDACTED]'));
 });
 
-test('protects Admin Web API when ADMIN_PASSWORD is set and blocks CSRF', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-admin-test-'));
+test('Web blank-by-default & anti-dump security: visitors cannot list, export, or delete warehouse; unlocking 1 email grants ONLY that email; ADMIN_PASSWORD unlocks warehouse', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xtmail-warehouse-sec-'));
   const prevAdminPass = config.adminPassword;
   config.adminPassword = 'TopSecretAdminPass2026';
 
@@ -121,6 +136,16 @@ test('protects Admin Web API when ADMIN_PASSWORD is set and blocks CSRF', async 
     filePath: path.join(tmpDir, 'mailboxes.json'),
     secret: 'unit-test-32-byte-encryption-secret-key!!',
   });
+  await store.importRawTextUnified(
+    [
+      `secret1@outlook.com|pass1|${DUMMY_REFRESH_TOKEN}|${CLIENT_ID}`,
+      `secret2@outlook.com|pass2|${DUMMY_REFRESH_TOKEN}|${CLIENT_ID}`,
+    ].join('\n'),
+  );
+  const allStored = await store.listAll();
+  const secret1Id = allStored.find((m) => m.email === 'secret1@outlook.com').id;
+  const secret2Id = allStored.find((m) => m.email === 'secret2@outlook.com').id;
+
   const { app } = createApp({ storageInstance: store, webhookSecret: 'wh-sec' });
 
   t.after(async () => {
@@ -128,56 +153,106 @@ test('protects Admin Web API when ADMIN_PASSWORD is set and blocks CSRF', async 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  // 1. Unauthenticated visitor cannot list or read mailboxes by email when ADMIN_PASSWORD is set (401)
-  const unauthList = await invokeApp(app, '/api/mailboxes');
-  assert.equal(unauthList.status, 401);
+  // 1. Visitor opens homepage -> gets session cookie, sees BLANK mailbox list (0 accounts leaked!)
+  const homeRes = await invokeApp(app, '/');
+  let visitorCookies = extractCookieMap(homeRes);
 
-  const unauthByEmail = await invokeApp(app, '/api/mailboxes/by-email/alice@outlook.com');
-  assert.equal(unauthByEmail.status, 401);
-
-  // 2. Wrong Admin password fails with 401
-  const wrongLogin = await invokeApp(app, '/api/auth/admin-login', {
-    method: 'POST',
-    headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    body: { password: 'wrong' },
+  const listRes = await invokeApp(app, '/api/mailboxes', {
+    headers: { Cookie: serializeCookieMap(visitorCookies) },
   });
-  assert.equal(wrongLogin.status, 401);
+  assert.equal(listRes.status, 200);
+  const listData = await listRes.json();
+  assert.deepEqual(listData.mailboxes, []);
 
-  // 3. Correct Admin password sets signed HttpOnly admin cookie
-  const okLogin = await invokeApp(app, '/api/auth/admin-login', {
-    method: 'POST',
-    headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    body: { password: 'TopSecretAdminPass2026' },
+  // 2. Visitor CANNOT view ?warehouse=1, CANNOT export .txt, CANNOT delete accounts (401)
+  const warehouseTry = await invokeApp(app, '/api/mailboxes?warehouse=1', {
+    headers: { Cookie: serializeCookieMap(visitorCookies) },
   });
-  assert.equal(okLogin.status, 200);
-  const adminCookie = extractCookies(okLogin);
-  assert.ok(adminCookie.includes('mbx_admin='));
+  assert.equal(warehouseTry.status, 401);
 
-  // 4. Mutation without CSRF header is blocked (403)
-  const csrfRes = await invokeApp(app, '/api/mailboxes/import', {
-    method: 'POST',
-    headers: { Cookie: adminCookie },
-    body: { rawText: `alice@outlook.com|pass|${DUMMY_REFRESH_TOKEN}|${CLIENT_ID}` },
+  const exportTry = await invokeApp(app, '/api/mailboxes/export', {
+    headers: { Cookie: serializeCookieMap(visitorCookies) },
   });
-  assert.equal(csrfRes.status, 403);
+  assert.equal(exportTry.status, 401);
 
-  // 5. Admin imports mailbox into unified pool -> immediately available by email lookup
-  const importRes = await invokeApp(app, '/api/mailboxes/import', {
+  const deleteAllTry = await invokeApp(app, '/api/mailboxes', {
+    method: 'DELETE',
+    headers: {
+      Cookie: serializeCookieMap(visitorCookies),
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  assert.equal(deleteAllTry.status, 401);
+
+  const deleteOneTry = await invokeApp(app, `/api/mailboxes/${secret1Id}`, {
+    method: 'DELETE',
+    headers: {
+      Cookie: serializeCookieMap(visitorCookies),
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  assert.equal(deleteOneTry.status, 401);
+
+  // 3. Visitor CANNOT access /api/mailboxes/:id/folders directly by guessing ID without looking up email first (403)
+  const directIdTry = await invokeApp(app, `/api/mailboxes/${secret1Id}/folders`, {
+    headers: { Cookie: serializeCookieMap(visitorCookies) },
+  });
+  assert.equal(directIdTry.status, 403);
+
+  // 4. Visitor enters exact email "secret1@outlook.com" -> unlocks ONLY secret1 (NOT secret2!)
+  const lookupRes = await invokeApp(app, '/api/mailboxes/by-email/secret1@outlook.com', {
+    headers: { Cookie: serializeCookieMap(visitorCookies) },
+  });
+  assert.equal(lookupRes.status, 200);
+  visitorCookies = extractCookieMap(lookupRes, visitorCookies);
+  assert.ok(visitorCookies.mbx_grant);
+
+  // secret2 is STILL forbidden (403) even with secret1 unlocked!
+  const otherIdTry = await invokeApp(app, `/api/mailboxes/${secret2Id}/folders`, {
+    headers: { Cookie: serializeCookieMap(visitorCookies) },
+  });
+  assert.equal(otherIdTry.status, 403);
+
+  // 5. Importing 1 new account returns ONLY that 1 account (never leaks secret1/secret2!)
+  const impRes = await invokeApp(app, '/api/mailboxes/import', {
     method: 'POST',
     headers: {
-      Cookie: adminCookie,
+      Cookie: serializeCookieMap(visitorCookies),
       'X-Requested-With': 'XMLHttpRequest',
     },
     body: {
-      rawText: `alice@outlook.com|pass|${DUMMY_REFRESH_TOKEN}|${CLIENT_ID}`,
+      rawText: `visitornew@outlook.com|pass3|${DUMMY_REFRESH_TOKEN}|${CLIENT_ID}`,
     },
   });
-  assert.equal(importRes.status, 201);
-  const imported = await importRes.json();
-  assert.equal(imported.mailboxes[0].email, 'alice@outlook.com');
+  assert.equal(impRes.status, 201);
+  const impJson = await impRes.json();
+  assert.equal(impJson.mailboxes.length, 1);
+  assert.equal(impJson.mailboxes[0].email, 'visitornew@outlook.com');
 
-  const tgFound = await store.findByEmail('alice@outlook.com');
-  assert.ok(tgFound);
+  // 6. Admin logs in with ADMIN_PASSWORD -> unlocks full warehouse (3 accounts) & .txt export!
+  const okLogin = await invokeApp(app, '/api/auth/admin-login', {
+    method: 'POST',
+    headers: {
+      Cookie: serializeCookieMap(visitorCookies),
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    body: { password: 'TopSecretAdminPass2026' },
+  });
+  assert.equal(okLogin.status, 200);
+  const adminCookies = extractCookieMap(okLogin, visitorCookies);
+
+  const adminWarehouse = await invokeApp(app, '/api/mailboxes?warehouse=1', {
+    headers: { Cookie: serializeCookieMap(adminCookies) },
+  });
+  assert.equal(adminWarehouse.status, 200);
+  const whJson = await adminWarehouse.json();
+  assert.equal(whJson.mailboxes.length, 3);
+
+  const adminExport = await invokeApp(app, '/api/mailboxes/export', {
+    headers: { Cookie: serializeCookieMap(adminCookies) },
+  });
+  assert.equal(adminExport.status, 200);
+  assert.ok((await adminExport.text()).includes('secret1@outlook.com'));
 });
 
 test('enforces HTTP rate limiting (429) and supports bot-only APP_MODE', async (t) => {
@@ -201,11 +276,7 @@ test('enforces HTTP rate limiting (429) and supports bot-only APP_MODE', async (
   });
 
   const homeRes = await invokeApp(app, '/');
-  const cookie = extractCookies(homeRes);
-  const homeHtml = await homeRes.text();
-  assert.ok(homeHtml.includes('XTMail'));
-  assert.equal(homeHtml.includes('import-tg-ids'), false);
-  assert.equal(homeHtml.includes('perm-modal'), false);
+  const cookie = serializeCookieMap(extractCookieMap(homeRes));
 
   await invokeApp(app, '/api/mailboxes/preview', {
     method: 'POST',

@@ -275,13 +275,7 @@ class MailboxStorage {
       displayEmail,
       urlPath: `/${displayEmail}`,
       provider: mb.provider,
-      clientId: mb.clientId,
       authType: mb.authType || 'token_import',
-      recoveryEmail: mb.recoveryEmail || '',
-      hasPassword: Boolean(mb.password),
-      tokenPreview: mb.refreshToken
-        ? `${mb.refreshToken.slice(0, 8)}...${mb.refreshToken.slice(-4)}`
-        : '',
       status: mb.status || 'untested',
       protocol: mb.protocol || null,
       lastError: mb.lastError || null,

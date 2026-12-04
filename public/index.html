@@ -67,12 +67,17 @@
             <span id="theme-label">Đen</span>
           </button>
 
+          <button class="btn-outline btn-icon-text" id="btn-admin-lock" title="Quản trị kho (Admin)">
+            <span id="admin-lock-icon" aria-hidden="true">🔒</span>
+            <span id="admin-lock-label">Admin</span>
+          </button>
+
           <button class="btn-solid" id="btn-toggle-import">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4">
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
-            <span data-i18n="btnImportAccount">Import tài khoản</span>
+            <span data-i18n="btnImportAccount">Mở / Import</span>
           </button>
         </div>
       </header>
@@ -159,7 +164,7 @@
               <button class="rail-footer-btn" id="btn-copy-all-links" data-i18n="btnCopyAllLinks">
                 Copy tất cả link
               </button>
-              <button class="rail-footer-btn" id="btn-export" data-i18n="btnExport">
+              <button class="rail-footer-btn" id="btn-export" data-i18n="btnExport" hidden>
                 Xuất .txt
               </button>
             </div>
@@ -284,18 +289,20 @@
       </main>
     </div>
 
-    <!-- Modal: Đăng nhập Admin khi chạy trên Hosting có bật ADMIN_PASSWORD -->
+    <!-- Modal: Đăng nhập Admin khi chủ hệ thống cần quản lý toàn bộ kho -->
     <div class="mono-modal-backdrop" id="admin-login-modal" hidden>
       <form class="mono-modal" id="admin-login-form">
         <div class="mono-modal-head">
-          <h3 data-i18n="adminLoginTitle">Đăng nhập Quản trị (Admin)</h3>
+          <h3 data-i18n="adminLoginTitle">Đăng nhập Quản trị kho (Admin)</h3>
+          <button type="button" class="micro-btn" id="btn-close-admin-modal" aria-label="Close">✕</button>
         </div>
         <p class="mono-modal-sub" data-i18n="adminLoginDesc">
-          Nhập mật khẩu Admin (ADMIN_PASSWORD) để mở khóa danh sách hòm thư trên XTMail.
+          Nhập mật khẩu Admin (ADMIN_PASSWORD) để xem toàn bộ kho, xuất .txt hoặc xóa dữ liệu trên máy chủ.
         </p>
         <input type="password" id="admin-password-input" autocomplete="current-password" placeholder="Admin password..." required />
         <div class="mono-modal-foot">
-          <button type="submit" class="btn-solid" data-i18n="adminLoginBtn">Mở khóa</button>
+          <button type="button" class="btn-outline" id="btn-cancel-admin-modal" data-i18n="btnClose">Đóng</button>
+          <button type="submit" class="btn-solid" data-i18n="adminLoginBtn">Mở khóa kho</button>
         </div>
       </form>
     </div>

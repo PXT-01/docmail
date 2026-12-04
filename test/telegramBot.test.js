@@ -201,7 +201,7 @@ test('XTMail Telegram Bot: universal email lookup without ID gating, direct toke
       text: '/start',
     },
   });
-  assert.ok(tgClient.lastMessage().text.includes('XTMail Bot'));
+  assert.ok(tgClient.lastMessage().text.includes('XTMail'));
   assert.equal(tgClient.lastMessage().text.includes('Telegram ID'), false);
   assert.ok(JSON.stringify(tgClient.lastMessage().replyMarkup).includes('Import dữ liệu'));
 
@@ -236,7 +236,7 @@ test('XTMail Telegram Bot: universal email lookup without ID gating, direct toke
     },
   });
   const foundCard = tgClient.lastMessage();
-  assert.ok(foundCard.text.includes('Account Available'));
+  assert.ok(foundCard.text.includes('MAILBOX READY'));
   assert.ok(foundCard.text.includes('vip1@outlook.com'));
 
   const cardButtons = foundCard.replyMarkup.inline_keyboard.flat();
@@ -253,7 +253,7 @@ test('XTMail Telegram Bot: universal email lookup without ID gating, direct toke
       text: 'vip2@outlook.com',
     },
   });
-  assert.ok(tgClient.lastMessage().text.includes('Tìm thấy tài khoản khả dụng'));
+  assert.ok(tgClient.lastMessage().text.includes('HÒM THƯ SẴN SÀNG'));
 
   // 5. Open Inbox -> reads 5 newest, opens Email #1 detail + OTP 849201
   await bot.handleUpdate({
@@ -290,11 +290,11 @@ test('XTMail Telegram Bot: universal email lookup without ID gating, direct toke
     },
   });
   const singleImportReply = tgClient.lastMessage();
-  assert.ok(singleImportReply.text.includes('Thành công: <b>1</b>'));
+  assert.ok(singleImportReply.text.includes('Mới: <b>1</b>'));
   assert.ok(singleImportReply.text.includes('DirectPaste1@outlook.com'));
   const directButtons = singleImportReply.replyMarkup.inline_keyboard.flat();
-  assert.ok(directButtons.some((b) => b.text.includes('Inbox')));
-  assert.ok(directButtons.some((b) => b.text.includes('Junk Mail')));
+  assert.ok(directButtons.some((b) => b.text.includes('Hộp thư đến')));
+  assert.ok(directButtons.some((b) => b.text.includes('Thư rác')));
 
   // 7. Direct multiline batch paste inside Telegram chat -> reports created, duplicate, failed!
   const batchText = [
@@ -312,9 +312,9 @@ test('XTMail Telegram Bot: universal email lookup without ID gating, direct toke
     },
   });
   const batchReply = tgClient.lastMessage();
-  assert.ok(batchReply.text.includes('Thành công: <b>1</b>'));
-  assert.ok(batchReply.text.includes('Trùng lặp: <b>1</b>'));
-  assert.ok(batchReply.text.includes('Thất bại: <b>1</b>'));
+  assert.ok(batchReply.text.includes('Mới: <b>1</b>'));
+  assert.ok(batchReply.text.includes('Trùng: <b>1</b>'));
+  assert.ok(batchReply.text.includes('Lỗi: <b>1</b>'));
 
   // 8. Direct .txt file upload in Telegram chat -> imports seamlessly!
   tgClient.files.set(

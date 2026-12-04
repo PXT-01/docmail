@@ -10,9 +10,13 @@ const STORAGE_KEYS = {
   READ_KEYS: 'mailbox_read_keys_v1',
 };
 
+const EMAIL_ONLY_REGEX = /^[^\s@|<>]+@[^\s@|<>]+\.[^\s@|<>]+$/i;
+
 const state = {
   lang: loadLocal(STORAGE_KEYS.LANG, 'vi'),
   theme: loadLocal(STORAGE_KEYS.THEME, 'light'),
+  isAdmin: false,
+  adminPasswordConfigured: false,
   activeRailTab: 'accounts', // 'accounts' | 'history'
   mailboxes: [],
   accountsSearch: '',
@@ -48,6 +52,8 @@ const els = {
   langSwitcher: $('lang-switcher'),
   btnTheme: $('btn-theme'),
   themeLabel: $('theme-label'),
+  btnAdminLock: $('btn-admin-lock'),
+  adminLockIcon: $('admin-lock-icon'),
   btnToggleImport: $('btn-toggle-import'),
   importPanel: $('import-panel'),
   btnCloseImportPanel: $('btn-close-import-panel'),
@@ -95,6 +101,8 @@ const els = {
   adminLoginModal: $('admin-login-modal'),
   adminLoginForm: $('admin-login-form'),
   adminPasswordInput: $('admin-password-input'),
+  btnCloseAdminModal: $('btn-close-admin-modal'),
+  btnCancelAdminModal: $('btn-cancel-admin-modal'),
   toastContainer: $('toast-container'),
 };
 
@@ -381,7 +389,24 @@ function updateAutoToggleUI() {
 // ============================================================================
 // Rendering
 // ============================================================================
+function renderAdminControls() {
+  if (els.btnAdminLock) {
+    els.btnAdminLock.hidden = !state.adminPasswordConfigured && !state.isAdmin;
+    if (els.adminLockIcon) {
+      els.adminLockIcon.textContent = state.isAdmin ? '🔓' : '🔒';
+    }
+  }
+  if (els.btnExport) {
+    els.btnExport.hidden = !state.isAdmin;
+  }
+  const clearSpan = els.btnClearAll?.querySelector('[data-i18n]');
+  if (clearSpan) {
+    clearSpan.textContent = state.isAdmin ? t('btnClearAllAdmin') : t('btnClearAll');
+  }
+}
+
 function renderTopBar() {
+  renderAdminControls();
   const active = getSelectedMailbox();
   const hasActive = Boolean(active);
 
@@ -777,6 +802,27 @@ async function connectFromImport() {
   els.syncRing.classList.add('spinning');
 
   try {
+    // 1. If user entered a single email address (no pipe/tab token), look up that mailbox directly!
+    const nonEmptyLines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const singleCandidate =
+      nonEmptyLines.length === 1 &&
+      !nonEmptyLines[0].includes('|') &&
+      !nonEmptyLines[0].includes('\t')
+        ? nonEmptyLines[0].replace(/^mailto:/i, '').trim()
+        : '';
+
+    if (singleCandidate && EMAIL_ONLY_REGEX.test(singleCandidate)) {
+      const opened = await openMailboxByEmailRoute(singleCandidate, { replaceUrl: false });
+      if (opened) {
+        els.importTextarea.value = '';
+      }
+      return;
+    }
+
+    // 2. Otherwise import token line(s) permanently and open only the newly imported mailbox(es)
     const res = await api('/api/mailboxes/connect', {
       method: 'POST',
       body: JSON.stringify({
@@ -785,11 +831,15 @@ async function connectFromImport() {
       }),
     });
 
-    // Server returns ALL saved mailboxes (previous accounts preserved + new ones added)
-    state.mailboxes = res.mailboxes || [];
-    const connected = res.connectedMailbox || state.mailboxes[0] || null;
+    const newlyImported = res.mailboxes || [];
+    const newIds = new Set(newlyImported.map((m) => m.id));
+    state.mailboxes = [
+      ...newlyImported,
+      ...state.mailboxes.filter((m) => !newIds.has(m.id)),
+    ];
+
+    const connected = res.connectedMailbox || newlyImported[0] || state.mailboxes[0] || null;
     state.selectedMailboxId = connected?.id || null;
-    if (connected) saveLocal(STORAGE_KEYS.LAST_MAILBOX, connected.id);
 
     state.messages = res.messages || [];
     state.totalMessages = res.total ?? state.messages.length;
@@ -863,8 +913,14 @@ async function loadFullMailbox({ silent = false } = {}) {
     state.countdown = AUTO_REFRESH_SECONDS;
     state.lastUpdatedTime = new Date();
 
-    const mbRes = await api('/api/mailboxes').catch(() => null);
-    if (mbRes?.mailboxes) state.mailboxes = mbRes.mailboxes;
+    const activeIdx = state.mailboxes.findIndex((m) => m.id === id);
+    if (activeIdx >= 0) {
+      state.mailboxes[activeIdx] = {
+        ...state.mailboxes[activeIdx],
+        status: 'live',
+        protocol: data.protocol || state.mailboxes[activeIdx].protocol,
+      };
+    }
 
     updateLastUpdatedUI();
     renderTopBar();
@@ -937,6 +993,23 @@ async function deleteSingleAccount(id) {
   const mb = state.mailboxes.find((m) => m.id === id);
   if (!mb) return;
   const label = mb.displayEmail || mb.email;
+
+  // Non-admin visitors only close the mailbox from their own screen (never deletes from server database)
+  if (!state.isAdmin) {
+    state.mailboxes = state.mailboxes.filter((m) => m.id !== id);
+    showToast(t('toastRemovedSession', { email: label }));
+    if (state.selectedMailboxId === id) {
+      if (state.mailboxes.length > 0) {
+        await switchToMailbox(state.mailboxes[0].id, { replaceUrl: true });
+      } else {
+        resetScreenToBlank();
+      }
+    } else {
+      renderAccountsList();
+    }
+    return;
+  }
+
   if (!confirm(t('accountRemoveConfirm', { email: label }))) return;
 
   try {
@@ -948,17 +1021,7 @@ async function deleteSingleAccount(id) {
       if (state.mailboxes.length > 0) {
         await switchToMailbox(state.mailboxes[0].id, { replaceUrl: true });
       } else {
-        state.selectedMailboxId = null;
-        state.messages = [];
-        state.totalMessages = 0;
-        state.selectedMessageKey = null;
-        state.currentMessage = null;
-        els.importPanel.hidden = false;
-        syncBrowserUrl(null, { replace: true });
-        renderTopBar();
-        renderAccountsList();
-        renderEmailList();
-        renderReader();
+        resetScreenToBlank();
       }
     } else {
       renderAccountsList();
@@ -968,30 +1031,42 @@ async function deleteSingleAccount(id) {
   }
 }
 
+function resetScreenToBlank() {
+  state.mailboxes = [];
+  state.selectedMailboxId = null;
+  state.messages = [];
+  state.totalMessages = 0;
+  state.selectedMessageKey = null;
+  state.currentMessage = null;
+  state.filterQuery = '';
+  state.lastUpdatedTime = null;
+  els.inboxFilterInput.value = '';
+  els.importPanel.hidden = false;
+  saveLocal(STORAGE_KEYS.LAST_MAILBOX, null);
+  syncBrowserUrl(null, { replace: true });
+  updateLastUpdatedUI();
+  renderTopBar();
+  renderAccountsList();
+  renderEmailList();
+  renderReader();
+}
+
 async function clearAllMailboxes() {
   if (state.mailboxes.length === 0) return;
+
+  // Non-admin visitors only clear their current browser view (never wipes server database)
+  if (!state.isAdmin) {
+    await api('/api/mailboxes/session-clear', { method: 'POST' }).catch(() => {});
+    resetScreenToBlank();
+    showToast(t('toastClearedSession'), 'info');
+    return;
+  }
+
   if (!confirm(t('accountClearAllConfirm'))) return;
 
   try {
     await api('/api/mailboxes', { method: 'DELETE' });
-    state.mailboxes = [];
-    state.selectedMailboxId = null;
-    state.messages = [];
-    state.totalMessages = 0;
-    state.selectedMessageKey = null;
-    state.currentMessage = null;
-    state.filterQuery = '';
-    state.lastUpdatedTime = null;
-    els.inboxFilterInput.value = '';
-    els.importPanel.hidden = false;
-    saveLocal(STORAGE_KEYS.LAST_MAILBOX, null);
-    syncBrowserUrl(null, { replace: true });
-
-    updateLastUpdatedUI();
-    renderTopBar();
-    renderAccountsList();
-    renderEmailList();
-    renderReader();
+    resetScreenToBlank();
     showToast(t('toastClearedAll'), 'success');
   } catch (err) {
     showToast(err.message, 'error');
@@ -1039,27 +1114,37 @@ async function boot() {
   const urlEmail = getEmailFromUrl();
 
   try {
-    const data = await api('/api/mailboxes');
-    state.mailboxes = data.mailboxes || [];
+    const authStatus = await api('/api/auth/status').catch(() => ({}));
+    state.adminPasswordConfigured = Boolean(authStatus.adminPasswordConfigured);
+    state.isAdmin = Boolean(authStatus.authenticated);
+    renderAdminControls();
 
+    if (state.isAdmin) {
+      const data = await api('/api/mailboxes?warehouse=1');
+      state.mailboxes = data.mailboxes || [];
+      if (urlEmail) {
+        await openMailboxByEmailRoute(urlEmail, { replaceUrl: true });
+        return;
+      }
+      if (state.mailboxes.length > 0) {
+        await switchToMailbox(state.mailboxes[0].id, { replaceUrl: true });
+        return;
+      }
+    }
+
+    // Blank by default for every visitor unless they explicitly visit /:email
+    state.mailboxes = [];
     if (urlEmail) {
       await openMailboxByEmailRoute(urlEmail, { replaceUrl: true });
       return;
     }
 
-    if (state.mailboxes.length > 0) {
-      const lastId = loadLocal(STORAGE_KEYS.LAST_MAILBOX, null);
-      const preferred =
-        state.mailboxes.find((m) => m.id === lastId) || state.mailboxes[0];
-      await switchToMailbox(preferred.id, { replaceUrl: true });
-    } else {
-      els.importPanel.hidden = false;
-      syncBrowserUrl(null, { replace: true });
-      renderTopBar();
-      renderAccountsList();
-      renderEmailList();
-      renderReader();
-    }
+    els.importPanel.hidden = false;
+    syncBrowserUrl(null, { replace: true });
+    renderTopBar();
+    renderAccountsList();
+    renderEmailList();
+    renderReader();
   } catch {
     renderTopBar();
     renderAccountsList();
@@ -1265,6 +1350,32 @@ els.otpChips.addEventListener('click', (e) => {
   copyText(chip.dataset.otp, t('toastCopiedOtp'));
 });
 
+function closeAdminModal() {
+  if (els.adminLoginModal) els.adminLoginModal.hidden = true;
+  if (els.adminPasswordInput) els.adminPasswordInput.value = '';
+}
+
+els.btnAdminLock?.addEventListener('click', async () => {
+  if (state.isAdmin) {
+    if (!confirm(t('adminLogoutConfirm'))) return;
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    state.isAdmin = false;
+    resetScreenToBlank();
+    showToast(t('toastAdminLoggedOut'), 'info');
+    return;
+  }
+  if (els.adminLoginModal) {
+    els.adminLoginModal.hidden = false;
+    els.adminPasswordInput?.focus();
+  }
+});
+
+els.btnCloseAdminModal?.addEventListener('click', closeAdminModal);
+els.btnCancelAdminModal?.addEventListener('click', closeAdminModal);
+els.adminLoginModal?.addEventListener('click', (e) => {
+  if (e.target === els.adminLoginModal) closeAdminModal();
+});
+
 els.adminLoginForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const password = els.adminPasswordInput.value.trim();
@@ -1274,9 +1385,9 @@ els.adminLoginForm?.addEventListener('submit', async (e) => {
       method: 'POST',
       body: JSON.stringify({ password }),
     });
-    els.adminPasswordInput.value = '';
-    els.adminLoginModal.hidden = true;
+    closeAdminModal();
     await boot();
+    showToast(t('toastAdminUnlocked', { count: state.mailboxes.length }), 'success');
   } catch (err) {
     showToast(err.message, 'error');
   }

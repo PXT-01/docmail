@@ -13,12 +13,18 @@ import {
 } from '../services/mailService.js';
 import {
   requireWebAuth,
+  requireAdminAuth,
   isRequestAdminAuthenticated,
   setAdminSessionCookie,
   clearAdminSessionCookie,
+  getGrantedMailboxIds,
+  grantMailboxIds,
+  clearGrantedMailboxIds,
   verifyCsrfForMutation,
 } from '../middleware/auth.js';
 import { createHttpRateLimiter } from '../middleware/rateLimit.js';
+
+const EMAIL_LOOKUP_REGEX = /^[^\s@|<>]+@[^\s@|<>]+\.[^\s@|<>]+$/i;
 
 function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -55,11 +61,18 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     keyPrefix: 'api-import',
   });
 
+  const lookupLimiter = createHttpRateLimiter({
+    windowMs: 60_000,
+    max: Math.min(config.authRateLimitPerMin, 20),
+    keyPrefix: 'api-email-lookup',
+  });
+
   // Public health check for Render / Docker / monitoring
   router.get('/health', (_req, res) => {
     res.json({
       ok: true,
       mode: config.appMode,
+      persistentStorage: storageInstance.hasRemoteKv(),
       timestamp: new Date().toISOString(),
     });
   });
@@ -74,10 +87,10 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
 
   router.use(apiLimiter);
 
-  // Admin auth status & login endpoints (used when ADMIN_PASSWORD is enabled on public hosting)
+  // Admin auth status & login endpoints
   router.get('/auth/status', (req, res) => {
     res.json({
-      adminPasswordRequired: Boolean(config.adminPassword),
+      adminPasswordConfigured: Boolean(config.adminPassword),
       authenticated: isRequestAdminAuthenticated(req),
     });
   });
@@ -87,7 +100,10 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       return res.status(403).json({ error: 'CSRF blocked', code: 'csrf_blocked' });
     }
     if (!config.adminPassword) {
-      return res.json({ ok: true, authenticated: true });
+      return res.status(403).json({
+        error: 'Chưa cấu hình ADMIN_PASSWORD trên máy chủ.',
+        code: 'admin_not_configured',
+      });
     }
     const password = String(req.body?.password || '').trim();
     if (!password || !timingSafeEqualStr(password, config.adminPassword)) {
@@ -105,32 +121,55 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       return res.status(403).json({ error: 'CSRF blocked', code: 'csrf_blocked' });
     }
     clearAdminSessionCookie(res);
+    clearGrantedMailboxIds(res);
     res.json({ ok: true });
   });
 
-  // Require Web/Admin authentication on all mailbox management & reading routes
+  // Require signed Web session (or Admin auth) + CSRF protection on all routes below
   router.use(requireWebAuth);
 
-  // List mailboxes in current authenticated scope
+  // Blank-by-default mailbox list:
+  // NEVER exposes the warehouse unless Admin explicitly requests ?warehouse=1 with valid ADMIN_PASSWORD!
   router.get(
     '/mailboxes',
     asyncHandler(async (req, res) => {
-      const mailboxes = await storageInstance.listByOwner(req.ownerId);
-      res.json({ mailboxes });
+      if (req.query.warehouse === '1') {
+        if (!req.isAdmin) {
+          return res.status(401).json({
+            error: 'Cần đăng nhập mật khẩu Admin để xem toàn bộ kho dữ liệu.',
+            code: 'admin_login_required',
+          });
+        }
+        const mailboxes = await storageInstance.listAll();
+        return res.json({ mailboxes, isAdminWarehouse: true });
+      }
+      // Blank screen by default so no visitor can scrape or see the warehouse
+      res.json({ mailboxes: [] });
     }),
   );
 
-  // Lookup a saved mailbox by email ONLY within authenticated owner's scope
+  // Clear ONLY current browser session's unlocked mailbox grants (never deletes from database)
+  router.post('/mailboxes/session-clear', (_req, res) => {
+    clearGrantedMailboxIds(res);
+    res.json({ ok: true });
+  });
+
+  // Exact single-email lookup (rate-limited; unlocks ONLY this 1 mailbox for the current session)
   router.get(
     '/mailboxes/by-email/:email',
+    lookupLimiter,
     asyncHandler(async (req, res) => {
       const emailParam = decodeURIComponent(req.params.email || '').trim();
-      const mb = await storageInstance.getByEmailForOwner(emailParam, req.ownerId);
+      if (!EMAIL_LOOKUP_REGEX.test(emailParam)) {
+        return res.status(400).json({ error: 'Địa chỉ email không hợp lệ.' });
+      }
+      const mb = await storageInstance.findByEmail(emailParam);
       if (!mb) {
         return res.status(404).json({
           error: `Email "${emailParam}" chưa được import vào hệ thống.`,
         });
       }
+      grantMailboxIds(req, res, [mb.id]);
       res.json({ mailbox: storageInstance.sanitize(mb) });
     }),
   );
@@ -143,15 +182,11 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       email: acc.email,
       displayEmail: acc.displayEmail || acc.email,
       provider: acc.provider,
-      clientId: acc.clientId,
-      recoveryEmail: acc.recoveryEmail,
-      hasPassword: Boolean(acc.password),
-      tokenPreview: `${acc.refreshToken.slice(0, 8)}...${acc.refreshToken.slice(-4)}`,
     }));
     res.json({ count: preview.length, accounts: preview, errors });
   });
 
-  // Import token lines into unified storage
+  // Import token lines into permanent storage; returns ONLY the accounts imported in this request
   router.post(
     '/mailboxes/import',
     importLimiter,
@@ -173,6 +208,11 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       for (const mb of result.mailboxes) {
         clearTokenCache(mb.id);
       }
+      grantMailboxIds(
+        req,
+        res,
+        result.mailboxes.map((m) => m.id),
+      );
 
       res.status(201).json({
         created: result.created,
@@ -184,7 +224,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     }),
   );
 
-  // One-step import + verify connection + load full mailbox immediately
+  // One-step import + verify connection + load mailbox; returns ONLY newly imported accounts (never dumps warehouse!)
   router.post(
     '/mailboxes/connect',
     importLimiter,
@@ -206,6 +246,11 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       for (const mb of saved.mailboxes) {
         clearTokenCache(mb.id);
       }
+      grantMailboxIds(
+        req,
+        res,
+        saved.mailboxes.map((m) => m.id),
+      );
 
       const targetId = saved.mailboxes[0].id;
       const rawMailbox = await storageInstance.getById(targetId);
@@ -218,7 +263,9 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
       const updatedMailbox = storageInstance.sanitize(
         await storageInstance.getById(targetId),
       );
-      const allMailboxes = await storageInstance.listAll();
+      const sessionMailboxes = saved.mailboxes.map((m) =>
+        m.id === updatedMailbox.id ? updatedMailbox : m,
+      );
 
       res.json({
         ok: true,
@@ -227,7 +274,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
         totalImported: saved.mailboxes.length,
         errors,
         connectedMailbox: updatedMailbox,
-        mailboxes: allMailboxes,
+        mailboxes: sessionMailboxes,
         protocol: msgRes.protocol || folderRes.protocol,
         folders: folderRes.folders || [],
         messages: msgRes.messages || [],
@@ -237,12 +284,16 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     }),
   );
 
-  // Check live status of owner's mailboxes
+  // ============================================================================
+  // STRICT ADMIN-ONLY WAREHOUSE ENDPOINTS (Requires ADMIN_PASSWORD)
+  // ============================================================================
+
   router.post(
     '/mailboxes/check-all',
+    requireAdminAuth,
     asyncHandler(async (req, res) => {
       const { ids } = req.body || {};
-      const allSanitized = await storageInstance.listByOwner(req.ownerId);
+      const allSanitized = await storageInstance.listAll();
       const ownedIds = new Set(allSanitized.map((m) => m.id));
       const targetIds =
         Array.isArray(ids) && ids.length > 0
@@ -250,7 +301,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
           : allSanitized.map((m) => m.id);
 
       const results = await mapWithConcurrency(targetIds, 4, async (id) => {
-        const mb = await storageInstance.getByIdForOwner(id, req.ownerId);
+        const mb = await storageInstance.getById(id);
         if (!mb) return { id, ok: false, error: 'Not found' };
         try {
           const checked = await checkMailboxHealth(mb, { storageInstance });
@@ -261,7 +312,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
             mailbox: checked.mailbox,
           };
         } catch (err) {
-          const updated = await storageInstance.getByIdForOwner(id, req.ownerId);
+          const updated = await storageInstance.getById(id);
           return {
             id,
             ok: false,
@@ -280,23 +331,25 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     }),
   );
 
-  // Export ONLY owner's mailboxes
+  // Export tokens (.txt) — STRICT ADMIN ONLY so nobody can ever steal tokens!
   router.get(
     '/mailboxes/export',
-    asyncHandler(async (req, res) => {
-      const content = await storageInstance.exportTextForOwner(req.ownerId);
+    requireAdminAuth,
+    asyncHandler(async (_req, res) => {
+      const content = await storageInstance.exportText();
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="mailboxes-export.txt"');
+      res.setHeader('Content-Disposition', 'attachment; filename="xtmail-export.txt"');
       res.send(content);
     }),
   );
 
-  // Clear ONLY owner's mailboxes
+  // Wipe database — STRICT ADMIN ONLY!
   router.delete(
     '/mailboxes',
-    asyncHandler(async (req, res) => {
-      const existing = await storageInstance.listByOwner(req.ownerId);
-      await storageInstance.clearOwner(req.ownerId);
+    requireAdminAuth,
+    asyncHandler(async (_req, res) => {
+      const existing = await storageInstance.listAll();
+      await storageInstance.clearAll();
       for (const mb of existing) {
         clearTokenCache(mb.id);
       }
@@ -304,23 +357,40 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
     }),
   );
 
-  // Delete single owned mailbox
+  // Delete single mailbox from database — STRICT ADMIN ONLY!
   router.delete(
     '/mailboxes/:id',
+    requireAdminAuth,
     asyncHandler(async (req, res) => {
-      const removed = await storageInstance.removeForOwner(req.params.id, req.ownerId);
+      const removed = await storageInstance.remove(req.params.id);
       if (!removed) {
-        return res.status(404).json({ error: 'Không tìm thấy hòm thư hoặc không có quyền truy cập.' });
+        return res.status(404).json({ error: 'Không tìm thấy hòm thư.' });
       }
       clearTokenCache(req.params.id);
       res.json({ ok: true });
     }),
   );
 
-  async function requireOwnedMailbox(req, res) {
-    const mb = await storageInstance.getByIdForOwner(req.params.id, req.ownerId);
+  // ============================================================================
+  // SINGLE-MAILBOX READING ENDPOINTS (Requires session grant via email/import OR Admin)
+  // ============================================================================
+
+  async function requireGrantedMailbox(req, res) {
+    const targetId = String(req.params.id || '');
+    if (!req.isAdmin) {
+      const granted = getGrantedMailboxIds(req);
+      if (!granted.has(targetId)) {
+        res.status(403).json({
+          error: 'Bạn chưa mở khóa hòm thư này. Vui lòng nhập địa chỉ email hoặc import token trước.',
+          code: 'mailbox_not_granted',
+        });
+        return null;
+      }
+    }
+
+    const mb = await storageInstance.getById(targetId);
     if (!mb) {
-      res.status(404).json({ error: 'Không tìm thấy hòm thư hoặc không có quyền truy cập.' });
+      res.status(404).json({ error: 'Không tìm thấy hòm thư.' });
       return null;
     }
     return mb;
@@ -329,7 +399,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
   router.post(
     '/mailboxes/:id/check',
     asyncHandler(async (req, res) => {
-      const mb = await requireOwnedMailbox(req, res);
+      const mb = await requireGrantedMailbox(req, res);
       if (!mb) return;
       const result = await checkMailboxHealth(mb, { storageInstance });
       res.json(result);
@@ -339,7 +409,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
   router.get(
     '/mailboxes/:id/folders',
     asyncHandler(async (req, res) => {
-      const mb = await requireOwnedMailbox(req, res);
+      const mb = await requireGrantedMailbox(req, res);
       if (!mb) return;
       const data = await fetchFolders(mb, { storageInstance });
       res.json(data);
@@ -349,7 +419,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
   router.get(
     '/mailboxes/:id/messages',
     asyncHandler(async (req, res) => {
-      const mb = await requireOwnedMailbox(req, res);
+      const mb = await requireGrantedMailbox(req, res);
       if (!mb) return;
 
       const folder = String(req.query.folder || 'inbox');
@@ -366,7 +436,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
   router.get(
     '/mailboxes/:id/messages/:messageId',
     asyncHandler(async (req, res) => {
-      const mb = await requireOwnedMailbox(req, res);
+      const mb = await requireGrantedMailbox(req, res);
       if (!mb) return;
 
       const folder = String(req.query.folder || 'inbox');
@@ -380,7 +450,7 @@ export function createApiRouter({ storageInstance = defaultStorage } = {}) {
   router.get(
     '/mailboxes/:id/messages/:messageId/attachments/:attachmentId',
     asyncHandler(async (req, res) => {
-      const mb = await requireOwnedMailbox(req, res);
+      const mb = await requireGrantedMailbox(req, res);
       if (!mb) return;
 
       const folder = String(req.query.folder || 'inbox');
